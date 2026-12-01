@@ -1,7 +1,9 @@
 """Small LLM provider interface.
 
 Every implementation must return text plus a usage record so the cost
-logger can work the same way for a fake provider and for xAI.
+logger can work the same way for FakeProvider, xAI, OpenAI, Anthropic,
+and Gemini. Swap the concrete class via config/models.yaml; do not
+branch on vendor in call sites.
 """
 
 from __future__ import annotations
@@ -58,6 +60,8 @@ class Provider(Protocol):
         """Return the model's text and a usage record.
 
         `prompt_cache_key` is passed through to providers that support
-        routing a conversation onto the same cache shard (xAI: prompt_cache_key).
+        routing a conversation onto the same cache shard (xAI and OpenAI:
+        prompt_cache_key). Anthropic and Gemini use different cache APIs,
+        so those implementations accept the argument and ignore it.
         `reasoning_effort` is optional (xAI: none/low/medium/high/xhigh).
         """

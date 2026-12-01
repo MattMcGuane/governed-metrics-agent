@@ -17,6 +17,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# openai is already a core dep because the default xAI provider uses the
+# official OpenAI-compatible client. The extras below keep Anthropic and
+# Gemini SDKs optional — installing one provider does not require the others.
+openai = []
+xai = []
+anthropic = ["anthropic>=0.40"]
+gemini = ["google-genai>=1.0"]
+all = ["anthropic>=0.40", "google-genai>=1.0"]
 dev = ["pytest>=8.0"]
 
 [tool.setuptools.packages.find]

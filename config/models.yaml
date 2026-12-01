@@ -1,0 +1,21 @@
+# Provider + model selection by role.
+# Swap providers by editing this file (or pointing MODELS_CONFIG at another
+# file). No code changes required. xAI is the project default.
+#
+# Env vars (read from the environment only; never commit a real key):
+#   xai:       XAI_API_KEY
+#   openai:    OPENAI_API_KEY
+#   anthropic: ANTHROPIC_API_KEY
+#   gemini:    GEMINI_API_KEY  (GOOGLE_API_KEY is also accepted by the SDK)
+#   fake:      no key (offline / tests)
+#
+# Prices were checked 2026-12-01 — see config/prices.yaml and radar.md.
+
+roles:
+  router:
+    provider: xai
+    model: grok-4.3
+    reasoning_effort: none
+  sql_writer:
+    provider: xai
+    model: grok-4.7

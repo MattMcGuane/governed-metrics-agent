@@ -1,5 +1,11 @@
-# Runtime deps for the scaffold. Install into /workspace/forge/venv
+# Runtime deps for the default (xAI) path. Install into /workspace/forge/venv
 # (or another venv) with:  pip install -r requirements.txt
+#
+# Anthropic and Gemini SDKs are optional extras so you do not need every
+# vendor package to run the default provider:
+#   pip install 'governed-metrics-agent[anthropic]'
+#   pip install 'governed-metrics-agent[gemini]'
+#   pip install 'governed-metrics-agent[all]'
 duckdb>=2.0.1
 pyyaml>=6.0
 openai>=3.0.0
