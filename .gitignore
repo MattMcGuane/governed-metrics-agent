@@ -1,0 +1,33 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Data products (Olist CSVs and the built database stay off git)
+*.duckdb
+*.duckdb.wal
+data/*.csv
+data/*.parquet
+data/raw/
+data/olist.duckdb
+
+# Local cost / eval run output
+logs/
+artifacts/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
