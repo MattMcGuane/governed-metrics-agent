@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,37 +23,47 @@ class ModelRates:
     long_cached_input_per_mtok: float | None = None
     long_output_per_mtok: float | None = None
     long_context_threshold: int | None = None
+    provider: str = ""
+    deprecated: bool = False
 
 
 @dataclass(frozen=True)
 class PriceBook:
-    provider: str
     date_checked: str
     source: str
     models: dict[str, ModelRates]
+    sources: dict[str, str] = field(default_factory=dict)
     usd_ticks_per_dollar: int = 10_000_000_000
+    # Kept for older callers; new tables are multi-provider.
+    provider: str = "multi"
 
     @classmethod
     def load(cls, path: Path | None = None) -> "PriceBook":
         path = path or DEFAULT_PRICES_PATH
         raw = yaml.safe_load(Path(path).read_text())
-        models = {}
-        for name, row in (raw.get("models") or {}).items():
-            models[name] = ModelRates(
-                input_per_mtok=float(row["input_per_mtok"]),
-                cached_input_per_mtok=float(row["cached_input_per_mtok"]),
-                output_per_mtok=float(row["output_per_mtok"]),
-                long_input_per_mtok=_maybe_float(row.get("long_input_per_mtok")),
-                long_cached_input_per_mtok=_maybe_float(row.get("long_cached_input_per_mtok")),
-                long_output_per_mtok=_maybe_float(row.get("long_output_per_mtok")),
-                long_context_threshold=_maybe_int(row.get("long_context_threshold")),
-            )
+        models: dict[str, ModelRates] = {}
+        sources: dict[str, str] = {}
+
+        if raw.get("providers"):
+            for pname, pdata in raw["providers"].items():
+                sources[pname] = str(pdata.get("source") or "")
+                for name, row in (pdata.get("models") or {}).items():
+                    models[name] = _rates_from_row(row, provider=pname)
+            source = "; ".join(s for s in sources.values() if s)
+        else:
+            # Older single-provider layout (models at the top level).
+            sources[str(raw.get("provider") or "unknown")] = str(raw.get("source") or "")
+            for name, row in (raw.get("models") or {}).items():
+                models[name] = _rates_from_row(row, provider=str(raw.get("provider") or ""))
+            source = str(raw.get("source") or "")
+
         return cls(
-            provider=raw.get("provider", "unknown"),
             date_checked=str(raw.get("date_checked", "")),
-            source=str(raw.get("source", "")),
+            source=source,
+            sources=sources,
             models=models,
             usd_ticks_per_dollar=int(raw.get("usd_ticks_per_dollar", 10_000_000_000)),
+            provider=str(raw.get("provider") or "multi"),
         )
 
     def rates_for(self, model: str) -> ModelRates:
@@ -61,6 +71,20 @@ class PriceBook:
             known = ", ".join(sorted(self.models)) or "(none)"
             raise KeyError(f"No prices for model {model!r}. Known: {known}")
         return self.models[model]
+
+
+def _rates_from_row(row: dict[str, Any], provider: str = "") -> ModelRates:
+    return ModelRates(
+        input_per_mtok=float(row["input_per_mtok"]),
+        cached_input_per_mtok=float(row["cached_input_per_mtok"]),
+        output_per_mtok=float(row["output_per_mtok"]),
+        long_input_per_mtok=_maybe_float(row.get("long_input_per_mtok")),
+        long_cached_input_per_mtok=_maybe_float(row.get("long_cached_input_per_mtok")),
+        long_output_per_mtok=_maybe_float(row.get("long_output_per_mtok")),
+        long_context_threshold=_maybe_int(row.get("long_context_threshold")),
+        provider=provider,
+        deprecated=bool(row.get("deprecated")),
+    )
 
 
 def _maybe_float(value: Any) -> float | None:
@@ -77,8 +101,8 @@ def estimate_usd(usage: Usage, book: PriceBook) -> float:
     Uncached input = input_tokens - cached_input_tokens.
     If the prompt (input_tokens, including cached) reaches the model's
     long-context threshold, long-context rates apply to the whole request.
-    Reasoning tokens are already inside output_tokens on xAI; we do not
-    add them a second time.
+    Reasoning tokens are already inside output_tokens when the provider
+    bills them that way; we do not add them a second time.
     """
     rates = book.rates_for(usage.model)
     long = (

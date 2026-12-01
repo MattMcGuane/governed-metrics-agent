@@ -84,3 +84,40 @@ def test_cost_logger_writes_jsonl_and_duckdb(tmp_path: Path, prices_path: Path) 
 def test_cost_per_correct() -> None:
     assert cost_per_correct(1.00, 4) == pytest.approx(0.25)
     assert cost_per_correct(1.00, 0) is None
+
+def test_price_book_loads_all_providers(prices_path: Path) -> None:
+    book = PriceBook.load(prices_path)
+    assert book.date_checked == "2026-12-01"
+    assert "docs.x.ai" in book.source
+    assert "developers.openai.com" in book.source
+    assert "platform.claude.com" in book.source
+    assert "ai.google.dev" in book.source
+    assert book.models["gpt-6-luna"].input_per_mtok == 0.10
+    assert book.models["gpt-6-luna"].cached_input_per_mtok == 0.01
+    assert book.models["gpt-6-luna"].output_per_mtok == 0.50
+    assert book.models["gpt-6-luna"].long_context_threshold == 272001
+    assert book.models["gpt-6-luna"].provider == "openai"
+    assert book.models["claude-haiku-5-5"].input_per_mtok == 0.10
+    assert book.models["claude-haiku-5-5"].long_context_threshold == 100001
+    assert book.models["gemini-3.1-flash-lite"].input_per_mtok == 0.25
+    assert book.models["gemini-3.1-flash-lite"].long_context_threshold is None
+    assert book.models["gpt-5-nano"].deprecated is True
+    assert book.models["grok-4.3"].deprecated is False
+
+
+def test_estimate_usd_openai_long_context_threshold(prices_path: Path) -> None:
+    book = PriceBook.load(prices_path)
+    short = _usage(model="gpt-6-luna", input_tokens=272000, cached_input_tokens=0, output_tokens=1000)
+    # 272k is not "more than 272K"
+    assert estimate_usd(short, book) == pytest.approx((272000 * 0.10 + 1000 * 0.50) / 1_000_000)
+    long = _usage(model="gpt-6-luna", input_tokens=272001, cached_input_tokens=0, output_tokens=1000)
+    assert estimate_usd(long, book) == pytest.approx((272001 * 0.20 + 1000 * 0.75) / 1_000_000)
+
+
+def test_estimate_usd_haiku_long_context_threshold(prices_path: Path) -> None:
+    book = PriceBook.load(prices_path)
+    short = _usage(model="claude-haiku-5-5", input_tokens=100000, cached_input_tokens=0, output_tokens=500)
+    assert estimate_usd(short, book) == pytest.approx((100000 * 0.10 + 500 * 0.50) / 1_000_000)
+    long = _usage(model="claude-haiku-5-5", input_tokens=100001, cached_input_tokens=50000, output_tokens=500)
+    expected = (50001 * 0.50 + 50000 * 0.05 + 500 * 2.50) / 1_000_000
+    assert estimate_usd(long, book) == pytest.approx(expected)
