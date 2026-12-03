@@ -1,22 +1,30 @@
-# Data (not in git)
+# Data
 
-This folder holds attribution and, after you run the loader, a local DuckDB file. Raw CSVs and `*.duckdb` are gitignored.
+The committed snapshot is `data/olist/*.parquet`: six of the nine Olist tables, unmodified rows exported from the original CSVs to parquet (Zstandard). See `ATTRIBUTION.md`. **License: CC BY-NC-SA 4.0, non-commercial only.** The built DuckDB file and any CSVs are gitignored.
 
-## Dataset
+## Use it
 
-[Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Olist & André Sionek, 2018). License: **CC BY-NC-SA 4.0**. See `ATTRIBUTION.md`.
-
-Official Kaggle download requires a free Kaggle account. On this project box the CSVs were already downloaded (2026-12-01) without a Kaggle login from a public Hugging Face file tree to `/workspace/forge/data/`. That Hugging Face card is tagged MIT; that tag does **not** relicense the original CSVs.
-
-## How to get the CSVs
-
-Option A — already on this box:
+From the repo root, the ask CLI and the tests look for `data/olist.duckdb` and **build it automatically** from the parquet files the first time it is missing:
 
 ```bash
-ls /workspace/forge/data/*.csv
+python -m governed_metrics_agent.ask --request '{"metric":"final_sales"}'
+# or, to build it yourself:
+python scripts/load_data.py          # data/olist/*.parquet -> data/olist.duckdb
+python scripts/load_data.py --replace
 ```
 
-Option B — Hugging Face (no Kaggle login; still CC BY-NC-SA 4.0):
+`$OLIST_DB` overrides the path if you already have a database elsewhere (that file is used as-is and is not rebuilt).
+
+## Optional: load from CSVs
+
+The loader still accepts the official Olist CSV filenames if you have all nine tables (including geolocation, reviews, and sellers, which are not in the parquet snapshot):
+
+```bash
+python scripts/load_data.py --csv-dir /workspace/forge/data --output data/olist.duckdb --replace
+python scripts/load_data.py --csv-dir data/raw --output data/olist.duckdb --replace
+```
+
+A public Hugging Face tree of the original CSVs (still CC BY-NC-SA 4.0; its MIT tag does not relicense the data):
 
 ```bash
 BASE=https://huggingface.co/datasets/miminmoons/olist-ecommerce-for-delivery-and-review-prediction/resolve/main/data
@@ -34,14 +42,8 @@ for f in \
 do
   curl -L --fail -o "data/raw/$f" "$BASE/$f"
 done
-python scripts/load_data.py --csv-dir data/raw --output data/olist.duckdb
 ```
 
-Option C — official source (needs a Kaggle account):
+Official source (needs a Kaggle account): `kaggle datasets download -d olistbr/brazilian-ecommerce -p data/raw --unzip`.
 
-```bash
-kaggle datasets download -d olistbr/brazilian-ecommerce -p data/raw --unzip
-python scripts/load_data.py --csv-dir data/raw --output data/olist.duckdb
-```
-
-Expected row counts (verified 2026-12-01 with DuckDB 2.0.1): customers 99,441; geolocation 1,000,163; order_items 112,650; payments 103,886; reviews 99,224; orders 99,441; products 32,951; sellers 3,095; category translation 71.
+Expected row counts for the committed six tables: customers 99,441; orders 99,441; order_items 112,650; order_payments 103,886; products 32,951; product_category_translation 71.

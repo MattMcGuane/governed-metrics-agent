@@ -15,13 +15,12 @@ __pycache__/
 .venv/
 venv/
 
-# Data products (Olist CSVs and the built database stay off git)
+# Built DuckDB stays off git (rebuild from the committed data/olist/*.parquet)
 *.duckdb
 *.duckdb.wal
-data/*.csv
-data/*.parquet
+# Raw CSVs stay off git
+*.csv
 data/raw/
-data/olist.duckdb
 
 # Local cost / eval run output
 logs/

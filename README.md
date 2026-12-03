@@ -18,7 +18,7 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 6. `metrics/runner.py` runs it: read-only connection, single SELECT only, row cap, timeout. An unsupported metric is answered with its reason and runs nothing.
 7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). The answer prints first. After it, a `Data flags for this period:` section lists CRITICAL flags first (each labelled `CRITICAL`), then `WARNING` lines. Checks with nothing to report print nothing. `ask --flags list` lists check IDs; `ask --flags <check_id>` lists the affected order ids.
 
-**Files:** `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
+**Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
 
 ## What is in this repo
 
@@ -39,30 +39,24 @@ The raw Olist CSVs and the DuckDB file are **not** in git. See `data/README.md` 
 - **Code** in this repository is MIT (see `LICENSE`).
 - **Olist data** is [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use, attribution required, share-alike. Do not use the data commercially.
 
-## Setup
-
-This project was started with the existing venv at `/workspace/forge/venv` (Python 3.13, DuckDB 2.0.1). From the repo root:
+## Quickstart
 
 ```bash
-# if you are on the same box
+git clone https://github.com/MattMcGuane/governed-metrics-agent.git
+cd governed-metrics-agent
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+# The first ask (or pytest) builds data/olist.duckdb from the committed parquet files.
+python -m governed_metrics_agent.ask --request '{"metric":"final_sales"}'
+```
+
+The six Olist tables in `data/olist/*.parquet` are in the repo (~17 MB). They are **CC BY-NC-SA 4.0, non-commercial only** — see `data/ATTRIBUTION.md`. The built DuckDB file is gitignored; `scripts/load_data.py` rebuilds it, or it is created automatically on first use. `$OLIST_DB` overrides the path if you already have a database.
+
+On this project box you can also use the existing venv:
+
+```bash
 source /workspace/forge/venv/bin/activate
-pip install -r requirements-dev.txt
-
-# or your own venv
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
-```
-
-Load the data (CSVs default to `/workspace/forge/data` on the project box, or set `--csv-dir`):
-
-```bash
-python scripts/load_data.py --csv-dir /workspace/forge/data --output data/olist.duckdb
-```
-
-Run the tests:
-
-```bash
+pip install -e ".[dev]"
 pytest -q
 ```
 
@@ -100,7 +94,7 @@ WARNING: 119 orders: payment amount does not match order cost (vouchers and inst
 
 (`52,783` / the 2018 flag counts above are from the real Olist file via `--request`, no LLM. Counts change with the time range; a period with nothing to report prints only the answer.)
 
-The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB`, then `data/olist.duckdb`, then `/workspace/forge/data/olist.duckdb`. A match on a catalog refusal `pattern` is refused before any model call.
+The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB` if set, otherwise `data/olist.duckdb`, which is built from `data/olist/*.parquet` the first time it is missing. A match on a catalog refusal `pattern` is refused before any model call.
 
 **How the design works:** the model only ever chooses `{metric, dimensions[], time_range{start,end,grain}, filters[]}` from the catalog, or `{refuse: true, reason}`, or `{clarify: true, question, options[]}`. Unknown names, extra keys, or malformed JSON are refused (fail closed). SQL comes only from the YAML definitions plus bound parameters, runs on a read-only connection with external access disabled, as a single SELECT, with a row cap and a timeout. See `docs/decision-log.md` for the tradeoffs.
 

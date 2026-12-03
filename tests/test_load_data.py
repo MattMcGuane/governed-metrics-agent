@@ -88,3 +88,64 @@ def test_build_database_refuses_to_overwrite(tmp_path: Path) -> None:
 def test_build_database_missing_dir(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         build_database(tmp_path / "nope", tmp_path / "out.duckdb")
+
+
+def test_build_from_parquet_and_ensure_database(tmp_path: Path) -> None:
+    from governed_metrics_agent.data import build_from_parquet, ensure_database
+
+    src = tmp_path / "pq"
+    src.mkdir()
+    con = duckdb.connect()
+    con.execute("CREATE TABLE customers AS SELECT 'c1' AS customer_id")
+    con.execute("CREATE TABLE orders AS SELECT 'o1' AS order_id")
+    con.execute("CREATE TABLE order_items AS SELECT 'o1' AS order_id")
+    con.execute("CREATE TABLE order_payments AS SELECT 'o1' AS order_id")
+    con.execute("CREATE TABLE products AS SELECT 'p1' AS product_id")
+    con.execute("CREATE TABLE product_category_translation AS SELECT 'x' AS product_category_name")
+    for t in (
+        "customers",
+        "orders",
+        "order_items",
+        "order_payments",
+        "products",
+        "product_category_translation",
+    ):
+        con.execute(f"COPY {t} TO ? (FORMAT PARQUET, COMPRESSION ZSTD)", [str(src / f"{t}.parquet")])
+    con.close()
+
+    out = tmp_path / "from_pq.duckdb"
+    counts = build_from_parquet(src, out)
+    assert counts["customers"] == 1 and counts["orders"] == 1 and out.is_file()
+    with pytest.raises(FileExistsError):
+        build_from_parquet(src, out)
+    assert build_from_parquet(src, out, replace=True)["orders"] == 1
+
+    auto = tmp_path / "auto.duckdb"
+    assert not auto.is_file()
+    got = ensure_database(auto, parquet_dir=src)
+    assert got == auto and auto.is_file()
+    # second call does not require replace and does not rebuild
+    mtime = auto.stat().st_mtime
+    assert ensure_database(auto, parquet_dir=src) == auto
+    assert auto.stat().st_mtime == mtime
+
+
+def test_committed_parquet_row_counts(olist_db: Path) -> None:
+    from governed_metrics_agent.data import EXPECTED_COUNTS, PARQUET_TABLES
+
+    con = duckdb.connect(str(olist_db), read_only=True)
+    try:
+        tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+        assert set(PARQUET_TABLES) <= tables
+        got = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in PARQUET_TABLES}
+    finally:
+        con.close()
+    assert got == EXPECTED_COUNTS
+    assert got == {
+        "customers": 99_441,
+        "orders": 99_441,
+        "order_items": 112_650,
+        "order_payments": 103_886,
+        "products": 32_951,
+        "product_category_translation": 71,
+    }

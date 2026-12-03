@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import duckdb
 import pytest
+
+from governed_metrics_agent.data import DEFAULT_DB, ensure_database
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,18 +13,13 @@ def prices_path() -> Path:
     return REPO_ROOT / "config" / "prices.yaml"
 
 
-import os
-
-import duckdb
-
-
 @pytest.fixture(scope="session")
 def olist_db() -> Path:
-    """The real Olist DuckDB if it exists on this machine; otherwise skip."""
-    path = Path(os.environ.get("OLIST_DB", "/workspace/forge/data/olist.duckdb"))
-    if not path.is_file():
-        pytest.skip(f"Olist database not found at {path}; run scripts/load_data.py")
-    return path
+    """The real Olist DuckDB, built from data/olist/*.parquet if missing."""
+    try:
+        return ensure_database(DEFAULT_DB)
+    except FileNotFoundError as exc:
+        pytest.skip(f"Olist database could not be built: {exc}")
 
 
 @pytest.fixture

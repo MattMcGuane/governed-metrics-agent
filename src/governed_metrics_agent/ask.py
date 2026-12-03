@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -18,12 +17,10 @@ from governed_metrics_agent.agent import Agent
 from governed_metrics_agent.costs.logger import CostLogger
 from governed_metrics_agent.llm.errors import MissingAPIKeyError
 from governed_metrics_agent.llm.factory import bind_role
+from governed_metrics_agent.data import ensure_database
 from governed_metrics_agent.metrics.loader import REPO_ROOT, CatalogError, default_catalog_path, load_catalog
 from governed_metrics_agent.metrics.checks import check_checks
 from governed_metrics_agent.metrics.runner import check_catalog
-
-FALLBACK_DB = Path("/workspace/forge/data/olist.duckdb")
-
 
 class LazyRouter:
     """Builds the `router` role on first use, so deterministic refusals and
@@ -40,18 +37,18 @@ class LazyRouter:
 
 
 def _default_db() -> Path:
-    env = os.environ.get("OLIST_DB")
-    if env:
-        return Path(env)
-    local = REPO_ROOT / "data" / "olist.duckdb"
-    return local if local.is_file() else FALLBACK_DB
+    """Repo-relative data/olist.duckdb, built from parquet on first use.
+
+    $OLIST_DB, if set, is used as-is and is not auto-built.
+    """
+    return ensure_database()
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m governed_metrics_agent.ask", description=__doc__)
     ap.add_argument("question", nargs="?", help="business question in plain English")
     ap.add_argument("--metrics", type=Path, help="catalog YAML (default: metrics/metrics.yaml, else the example)")
-    ap.add_argument("--db", type=Path, help="DuckDB file (default: $OLIST_DB, data/olist.duckdb, or /workspace/forge/data/olist.duckdb)")
+    ap.add_argument("--db", type=Path, help="DuckDB file (default: $OLIST_DB, or data/olist.duckdb built from data/olist/*.parquet on first use)")
     ap.add_argument("--models-config", type=Path, help="role config (default: config/models.yaml or $MODELS_CONFIG)")
     ap.add_argument("--log", type=Path, default=REPO_ROOT / "logs" / "calls.jsonl", help="JSONL cost log")
     ap.add_argument("--request", help="run a structured request JSON directly (no LLM call)")
