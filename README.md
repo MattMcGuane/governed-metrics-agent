@@ -41,6 +41,8 @@ The raw Olist CSVs and the DuckDB file are **not** in git. See `data/README.md` 
 - **Code** in this repository is MIT (see `LICENSE`).
 - **Olist data** is [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): non-commercial use, attribution required, share-alike. Do not use the data commercially.
 
+See [`docs/erd.md`](docs/erd.md) for the data model (ERD).
+
 ## Quickstart
 
 ```bash
