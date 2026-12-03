@@ -2,13 +2,16 @@
 
 A personal learning and interview-demo project: a **governed analytics agent** that should answer business questions only through defined metrics (and refuse or flag anything outside them), with token / cost / latency logging.
 
-**Status (2026-12-01): scaffold only. Nothing has been evaluated yet.** There is no metrics layer, no real eval set, no GMV ruling, and no live model run in this repository. The tests cover the loader, a fake LLM provider, cost math, and the eval harness against three clearly labeled **EXAMPLE** placeholder questions.
+**Status (2026-12-02): a working prototype skeleton, tested with fakes only.** The flow is built: question -> router model returns a *structured metric request* (never SQL) -> a deterministic compiler builds DuckDB SQL from the metrics catalog -> read-only run. It is exercised against `metrics/metrics.example.yaml` (one uncontroversial `order_count` metric, clearly labelled EXAMPLE) and a mocked model. **Nothing has been run against a live LLM** (no API key has been set on the build box), and there is no real metrics layer, GMV ruling, refusal policy, or eval set yet: those are hand-written work (`metrics/metrics.yaml`, `evals/`).
 
 ## What is in this repo
 
 - `scripts/load_data.py` — load the Olist CSVs into a local DuckDB file
 - `src/governed_metrics_agent/llm/` — a small provider interface, implementations for xAI (default), OpenAI, Anthropic, and Gemini, plus a `FakeProvider` for tests. Swap vendors in `config/models.yaml`.
 - `src/governed_metrics_agent/costs/` — price table + call logger + cost-per-correct helper
+- `metrics/metrics.example.yaml` — the catalog schema with one EXAMPLE metric and EXAMPLE refusal rules. Write your own as `metrics/metrics.yaml`; the CLI prefers it when present.
+- `src/governed_metrics_agent/metrics/` — strict catalog loader, SQL guard, deterministic compiler, read-only runner
+- `src/governed_metrics_agent/agent.py`, `prompt.py`, `ask.py` — the agent (router role from `config/models.yaml`), a cache-friendly prompt, and the CLI
 - `evals/` — harness skeleton and three EXAMPLE questions only
 - `metrics/` — empty on purpose; format notes only (definitions are a learning slice)
 - `docs/` — decision log and one-page PRD skeletons
@@ -52,6 +55,43 @@ You can also run the example harness against a **toy** (non-LLM) agent. That onl
 ```bash
 python -m evals.harness --cases evals/examples.jsonl
 ```
+
+## Ask a question
+
+```bash
+# no key needed: run a structured request straight through the compiler
+python -m governed_metrics_agent.ask --request '{"metric":"order_count","dimensions":["order_status"]}'
+# check that every metric in the catalog compiles against the database
+python -m governed_metrics_agent.ask --check
+# with a key for the router provider (default XAI_API_KEY), plain English:
+python -m governed_metrics_agent.ask "How many orders were placed in 2017, by month?"
+```
+
+The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB`, then `data/olist.duckdb`, then `/workspace/forge/data/olist.duckdb`. A match on a catalog refusal `pattern` is refused before any model call.
+
+**How the design works:** the model only ever chooses `{metric, dimensions[], time_range{start,end,grain}, filters[]}` from the catalog, or `{refuse: true, reason}`. Unknown names, extra keys, or malformed JSON are refused (fail closed). SQL comes only from the YAML definitions plus bound parameters, runs on a read-only connection with external access disabled, as a single SELECT, with a row cap and a timeout. See `docs/decision-log.md` for the tradeoffs.
+
+### Catalog schema (`metrics/metrics.yaml`)
+
+```yaml
+version: 1
+metrics:
+  <metric_id>:                # [a-z][a-z0-9_]*
+    label: str
+    description: str
+    owner: str
+    expression: str           # SQL aggregate over the aliases in `from`
+    from: str                 # tables + joins (aliases: orders o, order_items oi, order_payments p, customers c, products pr)
+    filters: [str]            # predicates always applied (optional)
+    time_column: str|null     # used by time_range (optional)
+    dimensions: {name: sql}   # allowed group-by / filter names (optional)
+refusals:                     # optional
+  - topic: str
+    reason: str
+    pattern: str              # optional regex; a match refuses without an LLM call
+```
+
+Unknown keys are errors. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
 
 ## xAI / Grok (live calls)
 
@@ -119,4 +159,4 @@ The OpenAI Python SDK is already a core dependency because the default xAI provi
 
 ## What is deliberately not here
 
-The metrics YAML (GMV, AOV, conversion, and the adjudicated GMV dispute), refusal rules, first GMV queries, and the real 10–30 question eval set are left for hands-on work — they are the part worth learning by writing, not by reading a finished file.
+The real metrics YAML (GMV, AOV, conversion, and the adjudicated GMV dispute), the real refusal rules, and the real 10–30 question eval set are left for hands-on work — they are the part worth learning by writing, not by reading a finished file.
