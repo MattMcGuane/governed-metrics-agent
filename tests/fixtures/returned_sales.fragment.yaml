@@ -1,0 +1,14 @@
+# PROPOSED merge into metrics/metrics.yaml.
+# Copy the `returned_sales:` mapping under the existing `metrics:` key.
+# Do not change existing metric definitions or filters. This file is not
+# loaded automatically.
+
+metrics:
+  returned_sales:
+    label: "Returned sales"
+    description: >
+      Sales that were a final sale but were returned or voided during the
+      return policy period.
+    owner: "Matthew McGuane"
+    status: unsupported
+    unsupported_reason: "Olist has no returns, refunds, or return status data"

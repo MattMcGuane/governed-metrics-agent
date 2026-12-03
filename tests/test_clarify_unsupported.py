@@ -25,8 +25,8 @@ from governed_metrics_agent.metrics import (
 from governed_metrics_agent.metrics.loader import EXAMPLE_CATALOG, REPO_ROOT
 from governed_metrics_agent.metrics.runner import check_catalog
 
-PROPOSED_TERMS = REPO_ROOT / "metrics" / "ambiguous_terms.proposed.yaml"
-PROPOSED_RETURNED = REPO_ROOT / "metrics" / "returned_sales.proposed.yaml"
+PROPOSED_TERMS = REPO_ROOT / "tests" / "fixtures" / "ambiguous_terms.fragment.yaml"
+PROPOSED_RETURNED = REPO_ROOT / "tests" / "fixtures" / "returned_sales.fragment.yaml"
 
 
 def _runnable(mid: str, label: str) -> dict:

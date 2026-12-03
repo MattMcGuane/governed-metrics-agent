@@ -99,7 +99,7 @@ ambiguous_terms:              # optional; a bare term with no metric label asks 
 
 The model may also return `{clarify: true, question, options[]}` or select an unsupported metric. An unsupported metric is answered as `defined but this dataset has no data for it: <reason>` and never runs SQL. CLI exit codes: 0 answered or unsupported, 4 clarification, 3 refused/invalid, 2 catalog or missing key.
 
-Proposed additions (not merged, not loaded automatically): `metrics/ambiguous_terms.proposed.yaml` and `metrics/returned_sales.proposed.yaml`. Copy those fragments into `metrics/metrics.yaml` yourself; do not edit existing metric definitions or filters.
+Matthew's ruling lives in `metrics/metrics.yaml`, including the `ambiguous_terms` list and the unsupported `returned_sales` metric. The schema fragments the tests use are in `tests/fixtures/`.
 
 Unknown keys are errors. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
 

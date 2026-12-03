@@ -13,8 +13,6 @@ Optional catalog keys the loader now accepts:
 
 Proposed merge fragments (not loaded automatically):
 
-- `ambiguous_terms.proposed.yaml` — copy the `ambiguous_terms:` list to the top level of `metrics.yaml`.
-- `returned_sales.proposed.yaml` — copy the `returned_sales:` mapping under `metrics:`.
 
 Do not change existing metric definitions or filters when merging.
 
