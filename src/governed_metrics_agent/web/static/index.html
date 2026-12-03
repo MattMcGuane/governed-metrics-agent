@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Governed metrics agent</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Governed metrics agent</h1>
+      <p class="sub">Olist orders. A question becomes a structured request, and fixed code writes the SQL. Counts are orders, not currency.</p>
+    </div>
+    <div class="status" id="status" aria-live="polite">Loading…</div>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="ask-label">
+      <form id="ask-form" autocomplete="off">
+        <label id="ask-label" for="question">Ask a question</label>
+        <div class="row">
+          <input id="question" name="question" type="text" maxlength="500" placeholder="For example: how many final sales were there in 2017?">
+          <button type="submit" class="primary">Ask</button>
+        </div>
+      </form>
+      <div class="quick" id="quick"><span class="quick-label">Quick picks</span></div>
+      <p class="hint" id="hint"></p>
+
+      <form id="picker" class="picker" autocomplete="off">
+        <h2>Or pick a metric</h2>
+        <label>Metric <select id="p-metric"></select></label>
+        <label>Group by
+          <select id="p-dim">
+            <option value="">Nothing (one number)</option>
+            <option value="month">Month</option>
+            <option value="order_status">Order status</option>
+            <option value="customer_state">Customer state</option>
+          </select>
+        </label>
+        <label>Year <select id="p-year"><option value="">All years</option></select></label>
+        <button type="submit" class="primary">Run</button>
+        <span class="tag">No model needed</span>
+      </form>
+    </section>
+
+    <div id="result" aria-live="polite"></div>
+  </main>
+
+  <footer>
+    Read-only view on this computer (127.0.0.1). Data: Olist Brazilian e-commerce, CC BY-NC-SA 4.0, non-commercial use only.
+  </footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
