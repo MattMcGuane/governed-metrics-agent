@@ -157,7 +157,34 @@ One page, standard library only (no new dependency). It listens on 127.0.0.1 and
 - **Refusals** ("what is our profit", "what is the outlook for orders"), **clarifications** ("sales": click an option to ask again with that metric), and **unsupported** metrics ("Returned sales") each have their own look and run without a model.
 - **Model line.** With no key set the header reads `Model: none / offline (deterministic path)`; with a key it shows the model from `config/models.yaml`. Each answer says whether a model was called and, if so, the tokens and estimated cost (from the same cost log, `logs/calls.jsonl`). A free-text question that needs the model says `needs XAI_API_KEY` (or the key your provider uses) when none is set, instead of failing. The quick picks "sales", "what is our profit", and "what is the outlook for orders" are free text that never reaches the model; "Final sales by month in 2017" and "Returned sales" send a structured request, so all five work offline.
 
-Not built on purpose: sign-in, hosting, chat history (see `docs/decision-log.md`). The page does not call any live API unless you set a key and ask a free-text question the deterministic checks do not catch; that path is covered by tests with a fake provider only.
+Local default is still 127.0.0.1, no sign-in, no chat history (see `docs/decision-log.md`). An opt-in public mode (`GMA_PUBLIC=1`) can be hosted on Render's free plan. Free-text questions there use Groq's free open model when `GROQ_API_KEY` is set; otherwise they get an offline message. Quick picks and the metric picker never need a model.
+
+
+## Deploy on Render (free)
+
+A public read-only demo can run on [Render](https://render.com)'s free Docker web service (no credit card; the instance sleeps after **15 idle minutes** and wakes in about a minute; 512 MB RAM; ephemeral disk). This repository includes a `Dockerfile` and a `render.yaml` blueprint. **Do not create or deploy from this box** — deploy from your own Render account.
+
+**Env vars Render needs**
+
+| Variable | Required | What it does |
+| --- | --- | --- |
+| `GMA_PUBLIC` | yes (set to `1` in `render.yaml`) | Binds `0.0.0.0`, reads `$PORT`, uses the Host allowlist |
+| `GROQ_API_KEY` | yes, for free-text questions | Set in the Render dashboard. Never commit it. If unset, free-text that needs the model says the live model is disabled; quick picks still work |
+| `MODELS_CONFIG` | set in `render.yaml` to `/app/config/models.public.yaml` | Groq, `openai/gpt-oss-120b` (fallback role: `openai/gpt-oss-20b`). Change this file to swap in a paid model |
+| `PORT` | provided by Render | Listen port |
+| `RENDER_EXTERNAL_HOSTNAME` | provided by Render | Allowed Host header if `GMA_ALLOWED_HOSTS` is unset |
+| `GMA_ALLOWED_HOSTS` | optional | Comma-separated hostnames (use this for a custom domain) |
+| `GMA_DAILY_CAP` | optional, default 800 | Global daily cap on *model* calls (in memory; resets on restart) |
+
+The image builds `data/olist.duckdb` at build time from the committed parquet files, so the first request after a wake does not have to load CSVs. The DuckDB connection is read-only. Model calls are also capped per IP (10/minute, 40/day, in memory). Deterministic paths (refusals, clarifications, structured picks) do not count against those caps. A leftover `XAI_API_KEY` is not used unless you change the public models config to xAI.
+
+**Steps**
+
+1. In the [Render dashboard](https://dashboard.render.com), choose **New → Blueprint** and connect the GitHub repo `MattMcGuane/governed-metrics-agent`. Render reads `render.yaml`. Approve the service on the **Free** plan, and paste `GROQ_API_KEY` when asked (create a key at [console.groq.com/keys](https://console.groq.com/keys)).
+2. Or: **New → Web Service**, connect the same repo, Docker runtime, **Free** plan, health check path `/healthz`, and set `GMA_PUBLIC=1` plus `GROQ_API_KEY`. Leave the start command as the image `CMD`.
+3. After the first deploy, open the `onrender.com` URL. The banner reads: *Public demo: read-only; free open model (gpt-oss-120b via Groq) for free-text questions; rate limited.* The Olist data is **CC BY-NC-SA 4.0, non-commercial use only** (see `data/ATTRIBUTION.md`).
+
+Groq's free plan (limits checked 2026-12-02; verify on the console limits page) is 30 RPM, 1K RPD, 8K TPM, 200K TPD. The stable router prompt is about **1,200 tokens** (characters/4), so the 8K tokens-per-minute cap is tighter than the 30 requests-per-minute cap — roughly five or six free-text questions per minute, fewer if the model reasons at length. If the service is busy it says "model is busy, try again in a minute" and does not retry in a loop.
 
 ## xAI / Grok (live calls)
 
