@@ -146,7 +146,7 @@ def test_swapping_models_config_changes_provider_without_touching_agent(catalog,
 def test_cli_structured_request_needs_no_key(tiny_db, capsys, monkeypatch) -> None:
     for k in ("XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(k, raising=False)
-    code = ask_main(["--db", str(tiny_db), "--request", '{"metric": "order_count"}'])
+    code = ask_main(["--metrics", str(EXAMPLE_CATALOG), "--db", str(tiny_db), "--request", '{"metric": "order_count"}'])
     out = capsys.readouterr()
     assert code == 0 and "Orders placed (EXAMPLE): 3" in out.out
     assert "EXAMPLE, not a ruled definition" in out.err
@@ -154,19 +154,19 @@ def test_cli_structured_request_needs_no_key(tiny_db, capsys, monkeypatch) -> No
 
 def test_cli_refusal_pattern_exits_3_without_key(tiny_db, capsys, monkeypatch) -> None:
     monkeypatch.delenv("XAI_API_KEY", raising=False)
-    code = ask_main(["--db", str(tiny_db), "what is the phone number of each customer"])
+    code = ask_main(["--metrics", str(EXAMPLE_CATALOG), "--db", str(tiny_db), "what is the phone number of each customer"])
     assert code == 3 and "no LLM call" in capsys.readouterr().out
 
 
 def test_cli_without_key_reports_missing_key_without_printing_secrets(tiny_db, capsys, monkeypatch) -> None:
     monkeypatch.delenv("XAI_API_KEY", raising=False)
     monkeypatch.delenv("MODELS_CONFIG", raising=False)
-    code = ask_main(["--db", str(tiny_db), "how many orders"])
+    code = ask_main(["--metrics", str(EXAMPLE_CATALOG), "--db", str(tiny_db), "how many orders"])
     assert code == 2 and "XAI_API_KEY" in capsys.readouterr().err
 
 
 def test_cli_check_and_bad_catalog(tiny_db, tmp_path, capsys) -> None:
-    assert ask_main(["--db", str(tiny_db), "--check"]) == 0
+    assert ask_main(["--metrics", str(EXAMPLE_CATALOG), "--db", str(tiny_db), "--check"]) == 0
     bad = tmp_path / "bad.yaml"
     bad.write_text("version: 1\nmetrics: {x: {label: a}}\n")
     assert ask_main(["--metrics", str(bad), "--check"]) == 2

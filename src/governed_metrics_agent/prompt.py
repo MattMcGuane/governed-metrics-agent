@@ -29,6 +29,9 @@ Answer format:
 Refusal format:
 {"refuse": true, "reason": "<one short sentence>"}
 
+Clarification format (when the question uses an ambiguous term and does not name a metric):
+{"clarify": true, "question": "<one question to the user>", "options": ["<metric id>", ...]}
+
 Rules:
 - Use only metric ids and dimension names that appear in the CATALOG, and only dimensions listed under the chosen metric.
 - Dimensions group the result; filters restrict it. At most @MAX_DIMS@ dimensions and @MAX_FILTERS@ filters.
@@ -36,6 +39,8 @@ Rules:
 - grain is one of: @GRAINS@. op is one of: @OPS@.
 - Dates must be explicit in the question. If a date is relative to today ("last month", "yesterday"), refuse and say so.
 - If no catalog metric answers the question, or the question matches a REFUSAL RULE, refuse. Do not approximate with a different metric.
+- If the question uses an AMBIGUOUS TERM and does not already name one of that term's option metrics (by id or label, e.g. "total sales"), you MUST clarify. Do not guess a metric. options must be metric ids from that term's list.
+- If the question is about an unsupported metric, select that metric id. Do not invent a substitute. The agent will explain why it cannot be computed.
 - Do not output any key other than those shown above.
 """
 
@@ -57,7 +62,21 @@ def render_system_prompt(catalog: Catalog) -> str:
         lines.append(f"  label: {m.label}")
         lines.append(f"  description: {m.description}")
         lines.append(f"  dimensions: {', '.join(m.dimensions) or '(none)'}")
-        lines.append(f"  time_range supported: {'yes' if m.time_column else 'no'}")
+        flags = []
+        if m.time_column:
+            flags.append("time_range supported")
+        if m.is_unsupported:
+            flags.append(f"UNSUPPORTED: {m.unsupported_reason}")
+        if flags:
+            lines.append("  " + "; ".join(flags))
+    lines.append("")
+    lines.append("AMBIGUOUS TERMS")
+    if catalog.ambiguous_terms:
+        for term in catalog.ambiguous_terms:
+            opts = ", ".join(term.options)
+            lines.append(f"- term {term.term!r}: {term.question} (options: {opts})")
+    else:
+        lines.append("(none defined)")
     lines.append("")
     lines.append("REFUSAL RULES")
     if catalog.refusals:

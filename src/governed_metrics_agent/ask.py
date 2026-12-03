@@ -108,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"model: {c.model}  tokens in/cached/out: {c.input_tokens}/{c.cached_input_tokens}/{c.output_tokens}  est ${c.estimated_usd:.6f}  {c.latency_ms:.0f} ms")
         elif result.status == "refused" and not result.llm_called:
             print("(no LLM call: matched a deterministic refusal rule)")
+        elif result.status == "clarify" and not result.llm_called:
+            print("(no LLM call: matched a deterministic ambiguous term)")
+    if result.status == "clarify":
+        return 4
+    if result.status == "unsupported":
+        return 0
     return 0 if not result.refused else 3
 
 

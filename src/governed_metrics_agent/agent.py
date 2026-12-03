@@ -2,10 +2,12 @@
 
 Flow
   1. Deterministic refusal patterns from the catalog (no LLM call).
-  2. The `router` role (config/models.yaml) returns JSON: a metric request or a refusal.
-  3. The JSON is validated against the catalog. Anything unknown fails closed.
-  4. The compiler builds SQL; the runner executes it read-only.
-  5. The answer text is formatted from the rows, without another LLM call.
+  2. Deterministic ambiguous-term check (no LLM call): bare "sales"/"revenue"
+     without a metric label returns a clarification.
+  3. The `router` role returns JSON: a metric request, a refusal, or a clarification.
+  4. The JSON is validated against the catalog. Anything unknown fails closed.
+  5. An unsupported metric is answered with its reason; no SQL is run.
+  6. Otherwise the compiler builds SQL; the runner executes it read-only.
 
 The model never sees rows and never writes SQL. Fails closed: unparseable or
 invalid model output becomes a refusal with status "invalid", never a guess.
@@ -28,7 +30,12 @@ from governed_metrics_agent.metrics.compiler import (
     validate_request,
 )
 from governed_metrics_agent.metrics.guard import UnsafeSQLError
-from governed_metrics_agent.metrics.loader import Catalog
+from governed_metrics_agent.metrics.loader import (
+    AmbiguousTerm,
+    Catalog,
+    format_clarification,
+    match_ambiguous_term,
+)
 from governed_metrics_agent.metrics.runner import QueryTimeout, run_compiled
 from governed_metrics_agent.prompt import (
     prefix_fingerprint,
@@ -38,6 +45,8 @@ from governed_metrics_agent.prompt import (
 
 STATUS_ANSWERED = "answered"
 STATUS_REFUSED = "refused"  # a refusal rule or the model said no
+STATUS_CLARIFY = "clarify"  # need the user to pick a metric
+STATUS_UNSUPPORTED = "unsupported"  # metric is defined but this dataset cannot compute it
 STATUS_INVALID = "invalid"  # model output did not validate (fails closed)
 STATUS_ERROR = "error"  # query failed or timed out
 
@@ -59,6 +68,8 @@ class AskResult:
     llm_called: bool = False
     cost: CostRecord | None = None
     catalog_is_example: bool = False
+    options: tuple[str, ...] = ()
+    clarify_question: str | None = None
 
 
 def parse_model_json(text: str) -> Any:
@@ -127,6 +138,70 @@ class Agent:
             **kw,
         )
 
+    def _clarify(
+        self,
+        question: str,
+        term: AmbiguousTerm,
+        *,
+        llm_called: bool = False,
+        cost=None,
+    ) -> AskResult:
+        return AskResult(
+            question=question,
+            status=STATUS_CLARIFY,
+            refused=False,
+            answer=format_clarification(self.catalog, term),
+            reason=term.question,
+            llm_called=llm_called,
+            cost=cost,
+            catalog_is_example=self.catalog.is_example,
+            options=term.options,
+            clarify_question=term.question,
+        )
+
+    def _validated_clarify(self, raw: dict) -> AmbiguousTerm:
+        extra = set(raw) - {"clarify", "question", "options"}
+        if extra:
+            raise ValueError(f"malformed clarification from model: unknown key(s) {sorted(extra)}")
+        question = raw.get("question")
+        options = raw.get("options")
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("malformed clarification from model: question must be a non-empty string")
+        if not isinstance(options, list) or len(options) < 2 or not all(isinstance(o, str) for o in options):
+            raise ValueError("malformed clarification from model: options must be a list of at least two metric ids")
+        unknown = [o for o in options if o not in self.catalog.metrics]
+        if unknown:
+            raise ValueError(f"malformed clarification from model: unknown metric id(s) {unknown}")
+        if len(options) != len(set(options)):
+            raise ValueError("malformed clarification from model: options contains duplicates")
+        return AmbiguousTerm(term="", question=question.strip(), options=tuple(options))
+
+    def _unsupported_result(
+        self,
+        question: str,
+        metric_id: str,
+        *,
+        llm_called: bool = False,
+        cost=None,
+        request=None,
+    ) -> AskResult | None:
+        metric = self.catalog.metrics[metric_id]
+        if not metric.is_unsupported:
+            return None
+        reason = metric.unsupported_reason or "no reason given"
+        return AskResult(
+            question=question,
+            status=STATUS_UNSUPPORTED,
+            refused=False,
+            answer=f"defined but this dataset has no data for it: {reason}",
+            reason=reason,
+            metric=metric_id,
+            request=request,
+            llm_called=llm_called,
+            cost=cost,
+            catalog_is_example=self.catalog.is_example,
+        )
+
     def ask(self, question: str) -> AskResult:
         question = question.strip()
         if not question:
@@ -135,6 +210,10 @@ class Agent:
         for rule in self.catalog.refusals:
             if rule.pattern and rule.pattern.search(question):
                 return self._refuse(question, STATUS_REFUSED, rule.reason)
+
+        term = match_ambiguous_term(self.catalog, question)
+        if term is not None:
+            return self._clarify(question, term, llm_called=False)
 
         messages = [
             Message(role="system", content=self.system_prompt),
@@ -161,8 +240,23 @@ class Agent:
                 return self._refuse(question, STATUS_INVALID, "malformed refusal from model", llm_called=True, cost=record)
             return self._refuse(question, STATUS_REFUSED, reason.strip(), llm_called=True, cost=record)
 
+        if isinstance(raw, dict) and raw.get("clarify") is True:
+            try:
+                term = self._validated_clarify(raw)
+            except ValueError as exc:
+                return self._refuse(question, STATUS_INVALID, str(exc), llm_called=True, cost=record)
+            return self._clarify(question, term, llm_called=True, cost=record)
+
         try:
             request = validate_request(self.catalog, raw)
+        except RequestError as exc:
+            return self._refuse(question, STATUS_INVALID, str(exc), llm_called=True, cost=record)
+
+        unsupported = self._unsupported_result(question, request.metric, llm_called=True, cost=record, request=request)
+        if unsupported is not None:
+            return unsupported
+
+        try:
             query = compile_request(self.catalog, request, self.row_cap)
         except (RequestError, UnsafeSQLError) as exc:
             return self._refuse(question, STATUS_INVALID, str(exc), llm_called=True, cost=record)
@@ -197,6 +291,12 @@ class Agent:
         """Skip the LLM: run an already-structured request (used by `ask --request`)."""
         try:
             request = validate_request(self.catalog, raw)
+        except RequestError as exc:
+            return self._refuse("(structured request)", STATUS_INVALID, str(exc))
+        unsupported = self._unsupported_result("(structured request)", request.metric, request=request)
+        if unsupported is not None:
+            return unsupported
+        try:
             query = compile_request(self.catalog, request, self.row_cap)
             result = run_compiled(query, self.db_path, self.timeout_s)
         except (RequestError, UnsafeSQLError) as exc:
