@@ -12,15 +12,21 @@
 #       label:        str         # what a person would call it
 #       description:  str         # business-language definition
 #       owner:        str         # who answers for this definition
-#       expression:   str         # SQL AGGREGATE over the aliases in `from`
+#       expression:   str         # SQL AGGREGATE over the aliases in `from` (required unless unsupported)
 #       from:         str         # FROM-clause body: tables + joins (no WHERE)
 #       filters:      [str]       # SQL predicates ALWAYS applied (optional)
 #       time_column:  str|null    # SQL expr used for time_range (optional)
 #       dimensions:   {name: sql} # allowed group-by / filter names (optional)
+#       status:       active|unsupported   # optional, default active
+#       unsupported_reason: str   # required when status is unsupported; expression/from are then omitted
 #   refusals:                     # optional list
 #     - topic:   str              # short label shown to the model
 #       reason:  str              # shown to the user when refused
 #       pattern: str              # optional regex; a match refuses WITHOUT an LLM call
+#   ambiguous_terms:              # optional list
+#     - term:     str             # bare word (e.g. sales). A synonym is a second entry (e.g. revenue)
+#       question: str             # asked of the user
+#       options:  [metric id]     # at least two ids from this catalog
 #
 # Aliases available in `from`: orders o, order_items oi, order_payments p,
 # customers c, products pr (use whichever the metric needs).

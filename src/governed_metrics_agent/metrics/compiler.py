@@ -177,6 +177,11 @@ def compile_request(
     metric: Metric | None = catalog.metrics.get(request.metric)
     if metric is None:
         raise RequestError(f"unknown metric {request.metric!r}")
+    if metric.is_unsupported:
+        raise RequestError(
+            f"metric {metric.id!r} is defined but this dataset has no data for it: "
+            f"{metric.unsupported_reason}"
+        )
     for d in request.dimensions:
         if d not in metric.dimensions:
             raise RequestError(f"unknown dimension {d!r} for metric {metric.id!r}")

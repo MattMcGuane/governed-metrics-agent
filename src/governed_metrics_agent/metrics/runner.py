@@ -106,6 +106,8 @@ def check_catalog(catalog: Catalog, db_path: Path | str) -> list[str]:
     con = connect_readonly(db_path)
     try:
         for m in catalog.metrics.values():
+            if m.is_unsupported:
+                continue
             variants = [()] + [(d,) for d in m.dimensions]
             for dims in variants:
                 q = compile_request(catalog, MetricRequest(m.id, dims))

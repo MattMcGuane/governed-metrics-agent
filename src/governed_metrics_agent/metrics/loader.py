@@ -20,9 +20,16 @@ REAL_CATALOG = REPO_ROOT / "metrics" / "metrics.yaml"
 EXAMPLE_CATALOG = REPO_ROOT / "metrics" / "metrics.example.yaml"
 
 SUPPORTED_VERSION = 1
-TOP_KEYS = {"version", "metrics", "refusals"}
-METRIC_REQUIRED = {"label", "description", "owner", "expression", "from"}
-METRIC_OPTIONAL = {"filters", "time_column", "dimensions"}
+TOP_KEYS = {"version", "metrics", "refusals", "ambiguous_terms"}
+ACTIVE = "active"
+UNSUPPORTED = "unsupported"
+METRIC_STATUSES = {ACTIVE, UNSUPPORTED}
+ACTIVE_REQUIRED = {"label", "description", "owner", "expression", "from"}
+ACTIVE_OPTIONAL = {"filters", "time_column", "dimensions", "status"}
+UNSUPPORTED_REQUIRED = {"label", "description", "owner", "status", "unsupported_reason"}
+UNSUPPORTED_OPTIONAL = {"expression", "from", "filters", "time_column", "dimensions"}
+AMBIGUOUS_REQUIRED = {"term", "question", "options"}
+AMBIGUOUS_OPTIONAL: set[str] = set()
 REFUSAL_REQUIRED = {"topic", "reason"}
 REFUSAL_OPTIONAL = {"pattern"}
 RESERVED_DIMENSIONS = {"period", "value"}
@@ -50,6 +57,12 @@ class Metric:
     filters: tuple[str, ...] = ()
     time_column: str | None = None
     dimensions: dict[str, str] = field(default_factory=dict)
+    status: str = "active"
+    unsupported_reason: str | None = None
+
+    @property
+    def is_unsupported(self) -> bool:
+        return self.status == UNSUPPORTED
 
 
 @dataclass(frozen=True)
@@ -60,10 +73,18 @@ class Refusal:
 
 
 @dataclass(frozen=True)
+class AmbiguousTerm:
+    term: str
+    question: str
+    options: tuple[str, ...]  # metric ids
+
+
+@dataclass(frozen=True)
 class Catalog:
     version: int
     metrics: dict[str, Metric]
     refusals: tuple[Refusal, ...]
+    ambiguous_terms: tuple[AmbiguousTerm, ...] = ()
     source: Path | None = None
     is_example: bool = False
 
@@ -84,6 +105,7 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
         version=catalog.version,
         metrics=catalog.metrics,
         refusals=catalog.refusals,
+        ambiguous_terms=catalog.ambiguous_terms,
         source=p,
         is_example=p.name.endswith(".example.yaml"),
     )
@@ -134,48 +156,7 @@ def parse_catalog(raw: Any, source: str = "<catalog>") -> Catalog:
             raise _err(source, where, "metric id must match [a-z][a-z0-9_]*")
         if not isinstance(body, dict):
             raise _err(source, where, "must be a mapping")
-        _check_keys(body, METRIC_REQUIRED, METRIC_OPTIONAL, source, where)
-
-        expression = _safe_sql(body["expression"], source, f"{where}.expression")
-        if not _AGG_RE.search(expression):
-            raise _err(source, f"{where}.expression", "must be an aggregate (e.g. COUNT(...), SUM(...))")
-        from_clause = _safe_sql(body["from"], source, f"{where}.from")
-        if re.search(r"\b(where|group\s+by|order\s+by|limit|having)\b", from_clause, re.IGNORECASE):
-            raise _err(source, f"{where}.from", "must be tables and joins only; put predicates in `filters`")
-
-        raw_filters = body.get("filters") or []
-        if not isinstance(raw_filters, list):
-            raise _err(source, f"{where}.filters", "must be a list of SQL predicates")
-        filters = tuple(
-            _safe_sql(f, source, f"{where}.filters[{i}]") for i, f in enumerate(raw_filters)
-        )
-
-        time_column = body.get("time_column")
-        if time_column is not None:
-            time_column = _safe_sql(time_column, source, f"{where}.time_column")
-
-        raw_dims = body.get("dimensions") or {}
-        if not isinstance(raw_dims, dict):
-            raise _err(source, f"{where}.dimensions", "must be a mapping of name -> SQL expression")
-        dims: dict[str, str] = {}
-        for name, expr in raw_dims.items():
-            if not isinstance(name, str) or not _ID_RE.match(name):
-                raise _err(source, f"{where}.dimensions", f"name {name!r} must match [a-z][a-z0-9_]*")
-            if name in RESERVED_DIMENSIONS:
-                raise _err(source, f"{where}.dimensions.{name}", "name is reserved for output columns")
-            dims[name] = _safe_sql(expr, source, f"{where}.dimensions.{name}")
-
-        metrics[mid] = Metric(
-            id=mid,
-            label=_str(body["label"], source, f"{where}.label"),
-            description=_str(body["description"], source, f"{where}.description"),
-            owner=_str(body["owner"], source, f"{where}.owner"),
-            expression=expression,
-            from_clause=from_clause,
-            filters=filters,
-            time_column=time_column,
-            dimensions=dims,
-        )
+        metrics[mid] = _parse_metric(mid, body, source, where)
 
     refusals: list[Refusal] = []
     raw_ref = raw.get("refusals") or []
@@ -200,4 +181,142 @@ def parse_catalog(raw: Any, source: str = "<catalog>") -> Catalog:
             )
         )
 
-    return Catalog(version=SUPPORTED_VERSION, metrics=metrics, refusals=tuple(refusals))
+    ambiguous = _parse_ambiguous_terms(raw.get("ambiguous_terms") or [], metrics, source)
+    return Catalog(
+        version=SUPPORTED_VERSION,
+        metrics=metrics,
+        refusals=tuple(refusals),
+        ambiguous_terms=ambiguous,
+    )
+
+
+def _parse_metric(mid: str, body: dict[str, Any], source: str, where: str) -> Metric:
+    status_raw = body.get("status", ACTIVE)
+    if not isinstance(status_raw, str) or status_raw not in METRIC_STATUSES:
+        raise _err(source, f"{where}.status", f"must be one of {sorted(METRIC_STATUSES)}")
+    if status_raw == UNSUPPORTED:
+        _check_keys(body, UNSUPPORTED_REQUIRED, UNSUPPORTED_OPTIONAL, source, where)
+    else:
+        _check_keys(body, ACTIVE_REQUIRED, ACTIVE_OPTIONAL, source, where)
+
+    expression = from_clause = time_column = None
+    filters: tuple[str, ...] = ()
+    dims: dict[str, str] = {}
+    if status_raw == ACTIVE or body.get("expression") is not None:
+        expression = _safe_sql(body["expression"], source, f"{where}.expression")
+        if not _AGG_RE.search(expression):
+            raise _err(source, f"{where}.expression", "must be an aggregate (e.g. COUNT(...), SUM(...))")
+    if status_raw == ACTIVE or body.get("from") is not None:
+        from_clause = _safe_sql(body["from"], source, f"{where}.from")
+        if re.search(r"\b(where|group\s+by|order\s+by|limit|having)\b", from_clause, re.IGNORECASE):
+            raise _err(source, f"{where}.from", "must be tables and joins only; put predicates in `filters`")
+    if "filters" in body or status_raw == ACTIVE:
+        raw_filters = body.get("filters") or []
+        if not isinstance(raw_filters, list):
+            raise _err(source, f"{where}.filters", "must be a list of SQL predicates")
+        filters = tuple(
+            _safe_sql(f, source, f"{where}.filters[{i}]") for i, f in enumerate(raw_filters)
+        )
+    if body.get("time_column") is not None:
+        time_column = _safe_sql(body["time_column"], source, f"{where}.time_column")
+    raw_dims = body.get("dimensions") or {}
+    if not isinstance(raw_dims, dict):
+        raise _err(source, f"{where}.dimensions", "must be a mapping of name -> SQL expression")
+    for name, expr in raw_dims.items():
+        if not isinstance(name, str) or not _ID_RE.match(name):
+            raise _err(source, f"{where}.dimensions", f"name {name!r} must match [a-z][a-z0-9_]*")
+        if name in RESERVED_DIMENSIONS:
+            raise _err(source, f"{where}.dimensions.{name}", "name is reserved for output columns")
+        dims[name] = _safe_sql(expr, source, f"{where}.dimensions.{name}")
+
+    reason = None
+    if status_raw == UNSUPPORTED:
+        reason = _str(body["unsupported_reason"], source, f"{where}.unsupported_reason")
+
+    return Metric(
+        id=mid,
+        label=_str(body["label"], source, f"{where}.label"),
+        description=_str(body["description"], source, f"{where}.description"),
+        owner=_str(body["owner"], source, f"{where}.owner"),
+        expression=expression or "",
+        from_clause=from_clause or "",
+        filters=filters,
+        time_column=time_column,
+        dimensions=dims,
+        status=status_raw,
+        unsupported_reason=reason,
+    )
+
+
+def _parse_ambiguous_terms(
+    raw_terms: Any, metrics: dict[str, Metric], source: str
+) -> tuple[AmbiguousTerm, ...]:
+    if not isinstance(raw_terms, list):
+        raise _err(source, "ambiguous_terms", "must be a list")
+    seen: set[str] = set()
+    terms: list[AmbiguousTerm] = []
+    for i, item in enumerate(raw_terms):
+        where = f"ambiguous_terms[{i}]"
+        if not isinstance(item, dict):
+            raise _err(source, where, "must be a mapping with term, question, options")
+        _check_keys(item, AMBIGUOUS_REQUIRED, AMBIGUOUS_OPTIONAL, source, where)
+        term = _str(item["term"], source, f"{where}.term").lower()
+        if term in seen:
+            raise _err(source, where, f"duplicate term {term!r}")
+        seen.add(term)
+        options_raw = item["options"]
+        if not isinstance(options_raw, list) or len(options_raw) < 2:
+            raise _err(source, f"{where}.options", "must be a list of at least two metric ids")
+        options: list[str] = []
+        for j, mid in enumerate(options_raw):
+            if not isinstance(mid, str) or mid not in metrics:
+                known = ", ".join(metrics) or "(none)"
+                raise _err(source, f"{where}.options[{j}]", f"unknown metric {mid!r}; catalog has: {known}")
+            if mid in options:
+                raise _err(source, f"{where}.options[{j}]", f"duplicate metric id {mid!r}")
+            options.append(mid)
+        terms.append(
+            AmbiguousTerm(
+                term=term,
+                question=_str(item["question"], source, f"{where}.question"),
+                options=tuple(options),
+            )
+        )
+    return tuple(terms)
+
+
+def _mentions_metric(question: str, metric: Metric) -> bool:
+    """True when the question already names this metric by label or id."""
+    if re.search(rf"\b{re.escape(metric.label)}\b", question, re.IGNORECASE):
+        return True
+    if re.search(rf"\b{re.escape(metric.id)}\b", question, re.IGNORECASE):
+        return True
+    spaced = metric.id.replace("_", " ")
+    if spaced != metric.id and re.search(rf"\b{re.escape(spaced)}\b", question, re.IGNORECASE):
+        return True
+    return False
+
+
+def match_ambiguous_term(catalog: Catalog, question: str) -> AmbiguousTerm | None:
+    """Return the first ambiguous term whose bare word appears, if no option is named.
+
+    A question like "total sales last month" names the Total sales label, so it
+    does not match. "how many sales?" or "what was revenue?" does.
+    """
+    for term in catalog.ambiguous_terms:
+        # Any catalog metric label or id (not only this term's options) counts
+        # as already named, so "returned sales" and "total sales last month"
+        # do not trigger a clarification.
+        if any(_mentions_metric(question, m) for m in catalog.metrics.values()):
+            continue
+        if re.search(rf"\b{re.escape(term.term)}\b", question, re.IGNORECASE):
+            return term
+    return None
+
+
+def format_clarification(catalog: Catalog, term: AmbiguousTerm) -> str:
+    lines = [f"Clarification needed: {term.question}", "", "Options:"]
+    for mid in term.options:
+        m = catalog.metrics[mid]
+        lines.append(f"- {mid} — {m.label}: {m.description}")
+    return "\n".join(lines)
