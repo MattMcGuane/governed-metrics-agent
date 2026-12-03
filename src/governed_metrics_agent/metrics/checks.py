@@ -232,15 +232,15 @@ def format_flags(report: FlagReport) -> list[str]:
     lines = ["Data flags for this period:"]
     for f in report.critical:
         if f.error:
-            lines.append(f"CRITICAL: {f.message}")
+            lines.append(f"CRITICAL_FINANCIAL: {f.message}")
         elif f.kind == "reconciliation":
             note = ""
             same = [x.check_id for x in report.critical if x.kind == "check" and x.count == abs(f.count or 0)]
             if same:
                 note = f"; same count as {same[0]}"
-            lines.append(f"CRITICAL: {f.message}{note}.")
+            lines.append(f"CRITICAL_FINANCIAL: {f.message}{note}.")
         else:
-            lines.append(f"CRITICAL: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
+            lines.append(f"CRITICAL_FINANCIAL: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
     for f in report.warnings:
         lines.append(f"WARNING: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
     return lines

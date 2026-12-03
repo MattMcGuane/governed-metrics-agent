@@ -146,3 +146,17 @@ checks:
       WHERE o.order_status = 'delivered'
       AND ABS(pay.paid - itm.cost) > 1
     unit: "orders; compared in BRL, flagged when the totals differ by more than 1 BRL"
+
+# ---------------------------------------------------------------------------
+# Refusals. Things this agent will not answer, however it is asked.
+# A pattern match refuses with no LLM call (free, instant, same every time).
+# Anything the pattern misses can still be refused by the model, using the
+# topic below. Owner decision 2026-12-02.
+# ---------------------------------------------------------------------------
+refusals:
+  - topic: "profit and final financials"
+    reason: "Not available: this agent cannot report profit or final financials. The data has no costs, refunds, or chargeback amounts, so any profit figure would be a guess. It can report order counts by the five sales definitions."
+    pattern: '\b(profit(s|ability)?|net (income|revenue|earnings)|gross margin|margins?|final financials?|ebitda)\b'
+  - topic: "projections of any kind"
+    reason: "Not available: this agent describes past orders only and does not project, forecast, or predict. Projections belong in a separate application, which can take its data from this one."
+    pattern: '\b(project(ion|ions|ed)?|forecast(s|ed|ing)?|predict(ion|ions|ed)?|next (month|quarter|year)|expected (sales|orders))\b'

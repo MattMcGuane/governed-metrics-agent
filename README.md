@@ -16,7 +16,7 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 4. The `router` role from `config/models.yaml` (via `llm/`) returns JSON: a metric request, a refusal, or a clarification. `costs/` logs tokens, latency, and dollars.
 5. `metrics/compiler.py` validates the JSON against the catalog (unknown metric, dimension, or key is rejected) and compiles parameterised SQL from the YAML definition. The model never writes SQL.
 6. `metrics/runner.py` runs it: read-only connection, single SELECT only, row cap, timeout. An unsupported metric is answered with its reason and runs nothing.
-7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). The answer prints first. After it, a `Data flags for this period:` section lists CRITICAL flags first (each labelled `CRITICAL`), then `WARNING` lines. Checks with nothing to report print nothing. `ask --flags list` lists check IDs; `ask --flags <check_id>` lists the affected order ids.
+7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). The answer prints first. After it, a `Data flags for this period:` section lists CRITICAL_FINANCIAL flags first (each labelled `CRITICAL_FINANCIAL`), then `WARNING` lines. Checks with nothing to report print nothing. `ask --flags list` lists check IDs; `ask --flags <check_id>` lists the affected order ids.
 
 **Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
 
@@ -86,7 +86,7 @@ The answer always comes first. Data flags, if any, follow it:
 Final sales: 52,783
 
 Data flags for this period:
-CRITICAL: 479 orders: canceled or unavailable but a payment is on record; check if we have reimbursed the customer in other data sets (the data cannot show whether the customer was charged or the payment was only authorized). [canceled_or_unavailable_with_payment]
+CRITICAL_FINANCIAL: 479 orders: canceled or unavailable but a payment is on record; check if we have reimbursed the customer in other data sets (the data cannot show whether the customer was charged or the payment was only authorized). [canceled_or_unavailable_with_payment]
 WARNING: 6 orders: delivered but the delivery date is missing. [delivered_without_delivery_date]
 WARNING: 1 order: canceled but a delivery date is on record. [canceled_with_delivery_date]
 WARNING: 119 orders: payment amount does not match order cost (vouchers and installments can cause this). [payment_does_not_match_order_cost]
