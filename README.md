@@ -98,7 +98,7 @@ WARNING: 1 order: canceled but a delivery date is on record. [canceled_with_deli
 WARNING: 119 orders: payment amount does not match order cost (vouchers and installments can cause this). [payment_does_not_match_order_cost]
 ```
 
-(`52,176` / the 2018 flag counts above are from the real Olist file via `--request`, no LLM. Counts change with the time range; a period with nothing to report prints only the answer.)
+(`52,783` / the 2018 flag counts above are from the real Olist file via `--request`, no LLM. Counts change with the time range; a period with nothing to report prints only the answer.)
 
 The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB`, then `data/olist.duckdb`, then `/workspace/forge/data/olist.duckdb`. A match on a catalog refusal `pattern` is refused before any model call.
 
