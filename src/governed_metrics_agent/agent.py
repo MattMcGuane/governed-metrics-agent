@@ -8,6 +8,10 @@ Flow
   4. The JSON is validated against the catalog. Anything unknown fails closed.
   5. An unsupported metric is answered with its reason; no SQL is run.
   6. Otherwise the compiler builds SQL; the runner executes it read-only.
+  7. AFTER the model call, deterministic data checks and the reconciliation
+     invariant run for the same period and are attached as flags. They cost no
+     tokens and are not part of the prompt. Refusals, clarifications,
+     unsupported answers and errors carry no flags.
 
 The model never sees rows and never writes SQL. Fails closed: unparseable or
 invalid model output becomes a refusal with status "invalid", never a guess.
@@ -28,6 +32,13 @@ from governed_metrics_agent.metrics.compiler import (
     RequestError,
     compile_request,
     validate_request,
+)
+from governed_metrics_agent.metrics.checks import (
+    DEFAULT_DRILL_LIMIT,
+    FlagReport,
+    format_flags,
+    list_flagged_orders,
+    run_checks,
 )
 from governed_metrics_agent.metrics.guard import UnsafeSQLError
 from governed_metrics_agent.metrics.loader import (
@@ -70,6 +81,21 @@ class AskResult:
     catalog_is_example: bool = False
     options: tuple[str, ...] = ()
     clarify_question: str | None = None
+    flags: FlagReport = field(default_factory=FlagReport)
+
+    @property
+    def display(self) -> str:
+        """Critical flags first, then the answer, then warnings as short notes.
+
+        Zero-count checks are never listed. `answer` stays the plain answer."""
+        top, notes = format_flags(self.flags)
+        parts = []
+        if top:
+            parts.append("\n".join(top))
+        parts.append(self.answer)
+        if notes:
+            parts.append("Notes on data quality for this period:\n" + "\n".join(notes))
+        return "\n\n".join(parts)
 
 
 def parse_model_json(text: str) -> Any:
@@ -285,6 +311,7 @@ class Agent:
             llm_called=True,
             cost=record,
             catalog_is_example=self.catalog.is_example,
+            flags=run_checks(self.catalog, request, self.db_path, self.timeout_s),
         )
 
     def answer_request(self, raw: Any) -> AskResult:
@@ -313,5 +340,42 @@ class Agent:
             columns=result.columns,
             rows=result.rows,
             truncated=result.truncated,
+            catalog_is_example=self.catalog.is_example,
+            flags=run_checks(self.catalog, request, self.db_path, self.timeout_s),
+        )
+
+    def drilldown(self, check_id: str, scope: Any = None, limit: int = DEFAULT_DRILL_LIMIT) -> AskResult:
+        """List the order ids that break one check, within an optional scope.
+
+        `scope` is a structured request ({metric, time_range, filters}); with
+        none, the whole dataset is covered using the first supported metric.
+        No LLM call. Output is capped at `limit` rows.
+        """
+        try:
+            if scope is None:
+                first = next((m.id for m in self.catalog.metrics.values() if not m.is_unsupported), None)
+                if first is None:
+                    raise RequestError("catalog has no supported metric to scope a check against")
+                scope = {"metric": first}
+            request = validate_request(self.catalog, scope)
+            check, ids, truncated = list_flagged_orders(
+                self.catalog, check_id, request, self.db_path, limit, self.timeout_s
+            )
+        except (RequestError, UnsafeSQLError) as exc:
+            return self._refuse("(drill-down)", STATUS_INVALID, str(exc))
+        except Exception as exc:  # noqa: BLE001 - a failing check query is reported
+            return self._refuse("(drill-down)", STATUS_ERROR, f"check {check_id!r} failed: {exc}")
+        lines = [f"[{check.severity}] {check.id}: {check.description}", f"{len(ids):,} order id(s) shown" + (" (more exist; raise --limit)" if truncated else "")]
+        lines.extend(f"  {i}" for i in ids)
+        return AskResult(
+            question="(drill-down)",
+            status=STATUS_ANSWERED,
+            refused=False,
+            answer="\n".join(lines),
+            metric=request.metric,
+            request=request,
+            columns=("order_id",),
+            rows=[(i,) for i in ids],
+            truncated=truncated,
             catalog_is_example=self.catalog.is_example,
         )

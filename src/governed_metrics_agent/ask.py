@@ -19,6 +19,7 @@ from governed_metrics_agent.costs.logger import CostLogger
 from governed_metrics_agent.llm.errors import MissingAPIKeyError
 from governed_metrics_agent.llm.factory import bind_role
 from governed_metrics_agent.metrics.loader import REPO_ROOT, CatalogError, default_catalog_path, load_catalog
+from governed_metrics_agent.metrics.checks import check_checks
 from governed_metrics_agent.metrics.runner import check_catalog
 
 FALLBACK_DB = Path("/workspace/forge/data/olist.duckdb")
@@ -55,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log", type=Path, default=REPO_ROOT / "logs" / "calls.jsonl", help="JSONL cost log")
     ap.add_argument("--request", help="run a structured request JSON directly (no LLM call)")
     ap.add_argument("--check", action="store_true", help="compile and EXPLAIN every metric against the database, then exit")
+    ap.add_argument("--flags", metavar="CHECK_ID", help="drill down: list order ids that break a data check ('list' shows the checks). Scope it with --request '{\"metric\":...,\"time_range\":...}'")
+    ap.add_argument("--limit", type=int, default=50, help="row cap for --flags (default 50, max 1000)")
     ap.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = ap.parse_args(argv)
 
@@ -67,13 +70,28 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[catalog: {catalog.source}{' (EXAMPLE, not a ruled definition)' if catalog.is_example else ''}]", file=sys.stderr)
 
     if args.check:
-        problems = check_catalog(catalog, db)
+        problems = check_catalog(catalog, db) + check_checks(catalog, db)
         for p in problems:
             print(f"PROBLEM {p}", file=sys.stderr)
         print("catalog OK" if not problems else f"{len(problems)} problem(s)")
         return 1 if problems else 0
 
-    if args.request:
+    if args.flags:
+        if args.flags == "list":
+            for c in catalog.checks:
+                scope = "all metrics" if c.applies_to is None else ", ".join(c.applies_to)
+                print(f"{c.id} [{c.severity}] ({scope}): {c.description}")
+            if not catalog.checks:
+                print("(no checks defined in this catalog)")
+            return 0
+        try:
+            scope_raw = json.loads(args.request) if args.request else None
+        except json.JSONDecodeError as exc:
+            print(f"--request is not valid JSON: {exc}", file=sys.stderr)
+            return 2
+        agent = Agent(catalog, db, router=None)
+        result = agent.drilldown(args.flags, scope_raw, args.limit)
+    elif args.request:
         agent = Agent(catalog, db, router=None)
         try:
             result = agent.answer_request(json.loads(args.request))
@@ -91,12 +109,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     if args.json:
-        out = {k: v for k, v in result.__dict__.items() if k not in ("cost", "request")}
+        out = {k: v for k, v in result.__dict__.items() if k not in ("cost", "request", "flags")}
+        out["flags"] = [f.__dict__ for f in result.flags.flags]
+        out["reconciliation_skipped"] = result.flags.reconciliation_skipped
         out["request"] = result.request.__dict__ if result.request else None
         out["cost"] = result.cost.__dict__ if result.cost else None
         print(json.dumps(out, default=str, indent=2))
     else:
-        print(result.answer)
+        print(result.display)
         if result.metric:
             print(f"\nmetric: {result.metric}")
         if result.sql:
