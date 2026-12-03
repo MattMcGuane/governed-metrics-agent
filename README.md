@@ -18,7 +18,9 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 6. `metrics/runner.py` runs it: read-only connection, single SELECT only, row cap, timeout. An unsupported metric is answered with its reason and runs nothing.
 7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). The answer prints first. After it, a `Data flags for this period:` section lists CRITICAL_FINANCIAL flags first (each labelled `CRITICAL_FINANCIAL`), then `WARNING` lines. Checks with nothing to report print nothing. `ask --flags list` lists check IDs; `ask --flags <check_id>` lists the affected order ids.
 
-**Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
+**The web view** (`python -m governed_metrics_agent.web`, same pipeline, steps 1 to 7): `web/server.py` is a standard-library HTTP server bound to 127.0.0.1. `web/app.py` hands each question to the same `Agent` (free text, or a structured request from a quick pick, the metric picker, or a clarification option) and turns the result into JSON. `web/render.py` turns that into the page fragment in a fixed order: the answer, the metric definition used, the SQL and parameters (collapsed), then the data flags last. `web/static/` is the page, its stylesheet, and a small script. It adds no SQL path: the flag drill-down calls the same `Agent.drilldown` as `ask --flags` (order ids capped at 1,000; the page lists 20 and offers "Show all" and "Copy all"). Refusals, clarifications, and unsupported metrics each get their own style and carry no flags.
+
+**Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../web/` (local web page), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
 
 ## What is in this repo
 
@@ -48,6 +50,8 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 # The first ask (or pytest) builds data/olist.duckdb from the committed parquet files.
 python -m governed_metrics_agent.ask --request '{"metric":"final_sales"}'
+# or the one-page web view (no key needed for the quick picks):
+python -m governed_metrics_agent.web        # then open http://127.0.0.1:8765/
 ```
 
 The six Olist tables in `data/olist/*.parquet` are in the repo (~17 MB). They are **CC BY-NC-SA 4.0, non-commercial only** — see `data/ATTRIBUTION.md`. The built DuckDB file is gitignored; `scripts/load_data.py` rebuilds it, or it is created automatically on first use. `$OLIST_DB` overrides the path if you already have a database.
@@ -136,6 +140,24 @@ The model may also return `{clarify: true, question, options[]}` or select an un
 Matthew's ruling lives in `metrics/metrics.yaml`, including the `ambiguous_terms` list and the unsupported `returned_sales` metric. The schema fragments the tests use are in `tests/fixtures/`.
 
 Unknown keys are errors. Checks are scoped to the question's time range and filters (the metric's own baked-in filters are not applied, so a check can see orders the metric excluded) and are never given to the model. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
+
+## Web view
+
+```bash
+python -m governed_metrics_agent.web              # http://127.0.0.1:8765/
+python -m governed_metrics_agent.web --port 9000  # another port
+```
+
+![The web view answering "Final sales by month in 2017", with the data flags last](docs/web-demo.png)
+
+One page, standard library only (no new dependency). It listens on 127.0.0.1 and nothing else: there is no host option, and requests with a foreign Host header are refused. It is read-only and uses the same agent, compiler, and read-only DuckDB connection as the command line. There is no freehand SQL.
+
+- **Ask** in a box, use a quick pick, or use the metric picker (metric, group by month / order status / customer state, year). Order counts, not currency.
+- **Each answer** shows the number or table first, then the metric definition used, then the SQL and parameters (collapsed), then the data flags last. `CRITICAL_FINANCIAL` is red and `WARNING` is amber; each flag shows its check id and count. Click a flag to see the affected order ids (the first 20, "Show all", and "Copy all", capped at 1,000).
+- **Refusals** ("what is our profit", "what is the outlook for orders"), **clarifications** ("sales": click an option to ask again with that metric), and **unsupported** metrics ("Returned sales") each have their own look and run without a model.
+- **Model line.** With no key set the header reads `Model: none / offline (deterministic path)`; with a key it shows the model from `config/models.yaml`. Each answer says whether a model was called and, if so, the tokens and estimated cost (from the same cost log, `logs/calls.jsonl`). A free-text question that needs the model says `needs XAI_API_KEY` (or the key your provider uses) when none is set, instead of failing. The quick picks "sales", "what is our profit", and "what is the outlook for orders" are free text that never reaches the model; "Final sales by month in 2017" and "Returned sales" send a structured request, so all five work offline.
+
+Not built on purpose: sign-in, hosting, chat history (see `docs/decision-log.md`). The page does not call any live API unless you set a key and ask a free-text question the deterministic checks do not catch; that path is covered by tests with a fake provider only.
 
 ## xAI / Grok (live calls)
 
