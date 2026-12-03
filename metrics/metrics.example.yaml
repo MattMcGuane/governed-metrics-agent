@@ -1,0 +1,69 @@
+# =====================================================================
+# EXAMPLE ONLY. This is NOT Matthew's metric ruling and NOT a real
+# refusal policy. It exists to show the schema and to give the compiler,
+# tests, and agent something runnable. The real catalog goes in
+# metrics/metrics.yaml (hand-written); when that file exists the CLI
+# uses it instead of this one.
+#
+# SCHEMA (strictly validated; unknown keys are rejected)
+#   version: 1
+#   metrics:
+#     <metric_id>:                # [a-z][a-z0-9_]*
+#       label:        str         # what a person would call it
+#       description:  str         # business-language definition
+#       owner:        str         # who answers for this definition
+#       expression:   str         # SQL AGGREGATE over the aliases in `from`
+#       from:         str         # FROM-clause body: tables + joins (no WHERE)
+#       filters:      [str]       # SQL predicates ALWAYS applied (optional)
+#       time_column:  str|null    # SQL expr used for time_range (optional)
+#       dimensions:   {name: sql} # allowed group-by / filter names (optional)
+#   refusals:                     # optional list
+#     - topic:   str              # short label shown to the model
+#       reason:  str              # shown to the user when refused
+#       pattern: str              # optional regex; a match refuses WITHOUT an LLM call
+#
+# Aliases available in `from`: orders o, order_items oi, order_payments p,
+# customers c, products pr (use whichever the metric needs).
+#
+# JOIN FAN-OUT WARNING: the compiler does not rewrite your joins. If
+# `from` joins a one-to-many table (order_items, order_payments), a plain
+# COUNT(*) or SUM(o.<col>) multiplies rows. Either aggregate at the
+# order grain (COUNT(DISTINCT o.order_id)), or pre-aggregate in a
+# subquery inside `from`, or write down the fan-out in `description`.
+# A dimension that needs a one-to-many join (like product_category below)
+# can put one order in several groups, so group totals can exceed the
+# overall total. That is documented per metric, not hidden.
+# =====================================================================
+version: 1
+
+metrics:
+  order_count:
+    label: "Orders placed (EXAMPLE)"
+    description: >
+      EXAMPLE. Number of distinct orders in the orders table, any status.
+      Counted at the order grain with COUNT(DISTINCT), so joins to
+      order_items do not inflate it. When grouped by product_category an
+      order with items in several categories appears in each one, so the
+      category rows can add up to more than the total.
+    owner: "EXAMPLE - replace with a real owner"
+    expression: "COUNT(DISTINCT o.order_id)"
+    from: >
+      orders o
+      JOIN customers c ON c.customer_id = o.customer_id
+      LEFT JOIN order_items oi ON oi.order_id = o.order_id
+      LEFT JOIN products pr ON pr.product_id = oi.product_id
+    filters: []
+    time_column: "o.order_purchase_timestamp"
+    dimensions:
+      month: "strftime(CAST(o.order_purchase_timestamp AS TIMESTAMP), '%Y-%m')"
+      order_status: "o.order_status"
+      customer_state: "c.customer_state"
+      product_category: "COALESCE(pr.product_category_name, 'unknown')"
+
+# EXAMPLE refusal rules: placeholders that show the shape only.
+refusals:
+  - topic: "EXAMPLE: personal data"
+    reason: "EXAMPLE rule: this catalog does not expose individual customer identities."
+    pattern: "\\b(email address|phone number|home address)\\b"
+  - topic: "EXAMPLE: forecasts"
+    reason: "EXAMPLE rule: the catalog describes past orders only; it does not forecast."
