@@ -156,7 +156,7 @@ checks:
 refusals:
   - topic: "profit and final financials"
     reason: "Not available: this agent cannot report profit or final financials. The data has no costs, refunds, or chargeback amounts, so any profit figure would be a guess. It can report order counts by the five sales definitions."
-    pattern: '\b(profit(s|ability)?|net (income|revenue|earnings)|gross margin|margins?|final financials?|ebitda)\b'
+    pattern: '\b(profit(s|ability|able)?|net (income|revenue|earnings)|gross margin|margins?|final financials?|ebitda|earnings|bottom line|(make|made|lose|lost|keep|kept|earn|earned) (any )?money|money (we|did we|do we) (make|made|keep|kept|lose|lost|earn|earned)|cost of goods|cogs|p ?(&|and) ?l)\b'
   - topic: "projections of any kind"
     reason: "Not available: this agent describes past orders only and does not project, forecast, or predict. Projections belong in a separate application, which can take its data from this one."
-    pattern: '\b(project(ion|ions|ed)?|forecast(s|ed|ing)?|predict(ion|ions|ed)?|next (month|quarter|year)|expected (sales|orders))\b'
+    pattern: '\b(project(ion|ions|ed)?|forecast(s|ed|ing)?|predict(ion|ions|ed)?|next (month|quarter|year|week)|expected (sales|orders)|going to (be|sell|drop|grow)|will (we|sales|orders|revenue)|by (the )?end of (next )?(year|quarter)|outlook|run rate|growth rate)\b'
