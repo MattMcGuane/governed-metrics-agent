@@ -1,0 +1,217 @@
+"""Governed metrics agent: question -> structured metric request -> deterministic SQL.
+
+Flow
+  1. Deterministic refusal patterns from the catalog (no LLM call).
+  2. The `router` role (config/models.yaml) returns JSON: a metric request or a refusal.
+  3. The JSON is validated against the catalog. Anything unknown fails closed.
+  4. The compiler builds SQL; the runner executes it read-only.
+  5. The answer text is formatted from the rows, without another LLM call.
+
+The model never sees rows and never writes SQL. Fails closed: unparseable or
+invalid model output becomes a refusal with status "invalid", never a guess.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from governed_metrics_agent.costs.logger import CostLogger, CostRecord
+from governed_metrics_agent.llm.base import Message
+from governed_metrics_agent.metrics.compiler import (
+    MetricRequest,
+    RequestError,
+    compile_request,
+    validate_request,
+)
+from governed_metrics_agent.metrics.guard import UnsafeSQLError
+from governed_metrics_agent.metrics.loader import Catalog
+from governed_metrics_agent.metrics.runner import QueryTimeout, run_compiled
+from governed_metrics_agent.prompt import (
+    prefix_fingerprint,
+    render_system_prompt,
+    render_user_message,
+)
+
+STATUS_ANSWERED = "answered"
+STATUS_REFUSED = "refused"  # a refusal rule or the model said no
+STATUS_INVALID = "invalid"  # model output did not validate (fails closed)
+STATUS_ERROR = "error"  # query failed or timed out
+
+
+@dataclass
+class AskResult:
+    question: str
+    status: str
+    refused: bool
+    answer: str
+    reason: str | None = None
+    metric: str | None = None
+    request: MetricRequest | None = None
+    sql: str | None = None
+    params: tuple[Any, ...] = ()
+    columns: tuple[str, ...] = ()
+    rows: list[tuple] = field(default_factory=list)
+    truncated: bool = False
+    llm_called: bool = False
+    cost: CostRecord | None = None
+    catalog_is_example: bool = False
+
+
+def parse_model_json(text: str) -> Any:
+    """Find the first JSON object in the reply (tolerates code fences / trailing prose)."""
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no JSON object in model reply")
+    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    return obj
+
+
+def format_answer(catalog: Catalog, metric_id: str, columns: tuple[str, ...], rows: list[tuple], truncated: bool) -> str:
+    label = catalog.metrics[metric_id].label
+    if not rows:
+        return f"{label}: no rows matched."
+
+    def fmt(v: Any) -> str:
+        if isinstance(v, float):
+            return f"{v:,.2f}"
+        if isinstance(v, int) and not isinstance(v, bool):
+            return f"{v:,}"
+        return str(v)
+
+    if len(columns) == 1:
+        return f"{label}: {fmt(rows[0][0])}"
+    lines = [f"{label} by {', '.join(c for c in columns if c != 'value')}:"]
+    shown = rows[:25]
+    for r in shown:
+        lines.append("  " + " | ".join(fmt(v) for v in r))
+    if len(rows) > len(shown):
+        lines.append(f"  ... {len(rows) - len(shown)} more rows not shown")
+    if truncated:
+        lines.append("  (result hit the row cap)")
+    return "\n".join(lines)
+
+
+class Agent:
+    def __init__(
+        self,
+        catalog: Catalog,
+        db_path: Path | str,
+        router: Any,
+        logger: CostLogger | None = None,
+        row_cap: int = 1000,
+        timeout_s: float = 30.0,
+    ) -> None:
+        """`router` is anything with .complete(messages, prompt_cache_key=...) -> Completion,
+        normally `bind_role("router")` from the provider shim."""
+        self.catalog = catalog
+        self.db_path = db_path
+        self.router = router
+        self.logger = logger
+        self.row_cap = row_cap
+        self.timeout_s = timeout_s
+        self.system_prompt = render_system_prompt(catalog)
+        self.cache_key = prefix_fingerprint(self.system_prompt)
+
+    def _refuse(self, question: str, status: str, reason: str, **kw: Any) -> AskResult:
+        return AskResult(
+            question=question,
+            status=status,
+            refused=True,
+            answer=f"Refused: {reason}" if status == STATUS_REFUSED else f"Could not answer safely: {reason}",
+            reason=reason,
+            catalog_is_example=self.catalog.is_example,
+            **kw,
+        )
+
+    def ask(self, question: str) -> AskResult:
+        question = question.strip()
+        if not question:
+            return self._refuse(question, STATUS_REFUSED, "empty question")
+
+        for rule in self.catalog.refusals:
+            if rule.pattern and rule.pattern.search(question):
+                return self._refuse(question, STATUS_REFUSED, rule.reason)
+
+        messages = [
+            Message(role="system", content=self.system_prompt),
+            Message(role="user", content=render_user_message(question)),
+        ]
+        completion = self.router.complete(messages, prompt_cache_key=self.cache_key)
+        record = None
+        if self.logger is not None:
+            record = self.logger.log(
+                completion.usage,
+                call_id=uuid.uuid4().hex,
+                extra={"question": question, "role": "router", "prefix": self.cache_key},
+            )
+
+        try:
+            raw = parse_model_json(completion.text)
+        except ValueError as exc:
+            return self._refuse(question, STATUS_INVALID, f"model reply was not valid JSON ({exc})", llm_called=True, cost=record)
+
+        if isinstance(raw, dict) and raw.get("refuse") is True:
+            extra = set(raw) - {"refuse", "reason"}
+            reason = raw.get("reason")
+            if extra or not isinstance(reason, str) or not reason.strip():
+                return self._refuse(question, STATUS_INVALID, "malformed refusal from model", llm_called=True, cost=record)
+            return self._refuse(question, STATUS_REFUSED, reason.strip(), llm_called=True, cost=record)
+
+        try:
+            request = validate_request(self.catalog, raw)
+            query = compile_request(self.catalog, request, self.row_cap)
+        except (RequestError, UnsafeSQLError) as exc:
+            return self._refuse(question, STATUS_INVALID, str(exc), llm_called=True, cost=record)
+
+        try:
+            result = run_compiled(query, self.db_path, self.timeout_s)
+        except (QueryTimeout, Exception) as exc:  # noqa: BLE001 - surface any DB failure as a status
+            return self._refuse(
+                question, STATUS_ERROR, f"query failed: {exc}",
+                metric=request.metric, request=request, sql=query.sql, params=query.params,
+                llm_called=True, cost=record,
+            )
+
+        return AskResult(
+            question=question,
+            status=STATUS_ANSWERED,
+            refused=False,
+            answer=format_answer(self.catalog, request.metric, result.columns, result.rows, result.truncated),
+            metric=result.metric_id,
+            request=request,
+            sql=result.sql,
+            params=result.params,
+            columns=result.columns,
+            rows=result.rows,
+            truncated=result.truncated,
+            llm_called=True,
+            cost=record,
+            catalog_is_example=self.catalog.is_example,
+        )
+
+    def answer_request(self, raw: Any) -> AskResult:
+        """Skip the LLM: run an already-structured request (used by `ask --request`)."""
+        try:
+            request = validate_request(self.catalog, raw)
+            query = compile_request(self.catalog, request, self.row_cap)
+            result = run_compiled(query, self.db_path, self.timeout_s)
+        except (RequestError, UnsafeSQLError) as exc:
+            return self._refuse("(structured request)", STATUS_INVALID, str(exc))
+        return AskResult(
+            question="(structured request)",
+            status=STATUS_ANSWERED,
+            refused=False,
+            answer=format_answer(self.catalog, request.metric, result.columns, result.rows, result.truncated),
+            metric=result.metric_id,
+            request=request,
+            sql=result.sql,
+            params=result.params,
+            columns=result.columns,
+            rows=result.rows,
+            truncated=result.truncated,
+            catalog_is_example=self.catalog.is_example,
+        )
