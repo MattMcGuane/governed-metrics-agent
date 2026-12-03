@@ -2,18 +2,34 @@
 
 A personal learning and interview-demo project: a **governed analytics agent** that should answer business questions only through defined metrics (and refuse or flag anything outside them), with token / cost / latency logging.
 
-**Status (2026-12-02): a working prototype skeleton, tested with fakes only.** The flow is built: question -> router model returns a *structured metric request* (never SQL) -> a deterministic compiler builds DuckDB SQL from the metrics catalog -> read-only run. It is exercised against `metrics/metrics.example.yaml` (one uncontroversial `order_count` metric, clearly labelled EXAMPLE) and a mocked model. **Nothing has been run against a live LLM** (no API key has been set on the build box), and there is no real metrics layer, GMV ruling, refusal policy, or eval set yet: those are hand-written work (`metrics/metrics.yaml`, `evals/`).
+**Status (2026-12-02): a working prototype, tested with fakes only.** A question goes to a router model that returns a *structured metric request* (never SQL); a deterministic compiler builds DuckDB SQL from the metrics catalog; the query runs read-only; deterministic data checks add flags to the answer. Matthew's sales ruling (`total`, `final`, `cancelled`, `open` sales; `returned_sales` defined but unsupported) and the five data checks are in `metrics/metrics.yaml`. **Nothing has been run against a live LLM** (no API key has been set on the build box); the real eval set is not written yet.
+
+## Architecture, front to back
+
+**Where the definitions live:** `metrics/metrics.yaml`. It is the only place business rules are stored: the metrics (what is counted and how), the `ambiguous_terms` (words like "sales" that need a clarifying question), the `refusals` (optional), and the `checks` (data-quality rules). Code never contains a metric definition. Model choice lives in `config/models.yaml`; prices in `config/prices.yaml`.
+
+**What happens to a question** (`python -m governed_metrics_agent.ask "..."`):
+
+1. `ask.py` loads the catalog (`metrics/metrics.yaml`, else the example) via `metrics/loader.py`, which rejects unknown keys and unsafe SQL fragments.
+2. `agent.py` runs deterministic pre-checks, with no LLM call: refusal patterns, then ambiguous terms (bare "sales" gets a clarifying question; "total sales last month" does not).
+3. `prompt.py` builds the prompt: instructions, catalog, and rules first (identical every time, so it can be cached), the question last.
+4. The `router` role from `config/models.yaml` (via `llm/`) returns JSON: a metric request, a refusal, or a clarification. `costs/` logs tokens, latency, and dollars.
+5. `metrics/compiler.py` validates the JSON against the catalog (unknown metric, dimension, or key is rejected) and compiles parameterised SQL from the YAML definition. The model never writes SQL.
+6. `metrics/runner.py` runs it: read-only connection, single SELECT only, row cap, timeout. An unsupported metric is answered with its reason and runs nothing.
+7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). Critical flags print at the top as `Data flag: ...`, warnings as short notes under the answer; checks with nothing to report print nothing. `ask --flags <check_id>` lists the affected order ids.
+
+**Files:** `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
 
 ## What is in this repo
 
 - `scripts/load_data.py` — load the Olist CSVs into a local DuckDB file
 - `src/governed_metrics_agent/llm/` — a small provider interface, implementations for xAI (default), OpenAI, Anthropic, and Gemini, plus a `FakeProvider` for tests. Swap vendors in `config/models.yaml`.
 - `src/governed_metrics_agent/costs/` — price table + call logger + cost-per-correct helper
-- `metrics/metrics.example.yaml` — the catalog schema with one EXAMPLE metric and EXAMPLE refusal rules. Write your own as `metrics/metrics.yaml`; the CLI prefers it when present.
-- `src/governed_metrics_agent/metrics/` — strict catalog loader, SQL guard, deterministic compiler, read-only runner
+- `metrics/metrics.example.yaml` — the catalog schema with one EXAMPLE metric and EXAMPLE refusal rules; the CLI prefers `metrics/metrics.yaml` when present.
+- `src/governed_metrics_agent/metrics/` — strict catalog loader, SQL guard, deterministic compiler, read-only runner, data checks
 - `src/governed_metrics_agent/agent.py`, `prompt.py`, `ask.py` — the agent (router role from `config/models.yaml`), a cache-friendly prompt, and the CLI
 - `evals/` — harness skeleton and three EXAMPLE questions only
-- `metrics/` — empty on purpose; format notes only (definitions are a learning slice)
+- `metrics/metrics.yaml` — Matthew's catalog: metrics, ambiguous terms, data checks (`metrics.example.yaml` stays as the labelled schema example)
 - `docs/` — decision log and one-page PRD skeletons
 
 The raw Olist CSVs and the DuckDB file are **not** in git. See `data/README.md` and `data/ATTRIBUTION.md`.
@@ -95,13 +111,20 @@ ambiguous_terms:              # optional; a bare term with no metric label asks 
   - term: str                 # e.g. sales; add a second entry for a synonym such as revenue
     question: str
     options: [metric id]      # at least two ids from this catalog
+checks:                       # optional; data-quality rules run in code after the answer
+  - id: str                   # [a-z][a-z0-9_]*, unique
+    description: str          # plain language, shown to the user; "this should never happen"
+    severity: critical|warning   # critical = top of the answer, warning = short footnote
+    applies_to: all | [metric id]
+    orders_sql: str           # a SELECT returning order_id for every violating order (alias orders as o)
+    unit: str                 # optional note, default "orders"
 ```
 
 The model may also return `{clarify: true, question, options[]}` or select an unsupported metric. An unsupported metric is answered as `defined but this dataset has no data for it: <reason>` and never runs SQL. CLI exit codes: 0 answered or unsupported, 4 clarification, 3 refused/invalid, 2 catalog or missing key.
 
 Matthew's ruling lives in `metrics/metrics.yaml`, including the `ambiguous_terms` list and the unsupported `returned_sales` metric. The schema fragments the tests use are in `tests/fixtures/`.
 
-Unknown keys are errors. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
+Unknown keys are errors. Checks are scoped to the question's time range and filters (the metric's own baked-in filters are not applied, so a check can see orders the metric excluded) and are never given to the model. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
 
 ## xAI / Grok (live calls)
 

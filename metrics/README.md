@@ -10,9 +10,6 @@ Optional catalog keys the loader now accepts:
 
 - `ambiguous_terms:` a list of `{term, question, options}` (options are metric ids). A question that contains the bare term and does not already name one of those metrics is answered with a clarification, without an LLM call.
 - `status: unsupported` plus `unsupported_reason` on a metric, instead of `expression` / `from`. The agent explains that the metric is defined but this dataset has no data for it, and does not run SQL.
+- `checks:` a list of data-quality rules `{id, description, severity: critical|warning, applies_to: all|[metric ids], orders_sql, unit}`. `orders_sql` returns the order_id of every order that breaks the rule. The agent runs them in code, limited to the question's period and filters, and shows critical flags above the answer and warnings as short notes. Run `ask --flags list` to see them and `ask --flags <check_id>` to list the affected orders.
 
-Proposed merge fragments (not loaded automatically):
-
-
-Do not change existing metric definitions or filters when merging.
-
+Reconciliation is built in, not YAML: `final_sales + cancelled_sales + open_sales` must equal `total_sales` for the period, and any gap is a critical flag. It is skipped (with a reason, not an error) if the catalog lacks those metric ids.
