@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log", type=Path, default=REPO_ROOT / "logs" / "calls.jsonl", help="JSONL cost log")
     ap.add_argument("--request", help="run a structured request JSON directly (no LLM call)")
     ap.add_argument("--check", action="store_true", help="compile and EXPLAIN every metric against the database, then exit")
-    ap.add_argument("--flags", metavar="CHECK_ID", help="drill down: list order ids that break a data check ('list' shows the checks). Scope it with --request '{\"metric\":...,\"time_range\":...}'")
+    ap.add_argument("--flags", metavar="CHECK_ID", help="drill down: list order ids that break a data check ('list' lists check IDs). Scope it with --request '{\"metric\":...,\"time_range\":...}'")
     ap.add_argument("--limit", type=int, default=50, help="row cap for --flags (default 50, max 1000)")
     ap.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = ap.parse_args(argv)

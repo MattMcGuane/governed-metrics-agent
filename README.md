@@ -16,7 +16,7 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 4. The `router` role from `config/models.yaml` (via `llm/`) returns JSON: a metric request, a refusal, or a clarification. `costs/` logs tokens, latency, and dollars.
 5. `metrics/compiler.py` validates the JSON against the catalog (unknown metric, dimension, or key is rejected) and compiles parameterised SQL from the YAML definition. The model never writes SQL.
 6. `metrics/runner.py` runs it: read-only connection, single SELECT only, row cap, timeout. An unsupported metric is answered with its reason and runs nothing.
-7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). Critical flags print at the top as `Data flag: ...`, warnings as short notes under the answer; checks with nothing to report print nothing. `ask --flags <check_id>` lists the affected order ids.
+7. `metrics/checks.py` runs after the model call, in code: each catalog check, limited to the question's time range and filters, plus the reconciliation invariant (final + cancelled + open must equal total). The answer prints first. After it, a `Data flags for this period:` section lists CRITICAL flags first (each labelled `CRITICAL`), then `WARNING` lines. Checks with nothing to report print nothing. `ask --flags list` lists check IDs; `ask --flags <check_id>` lists the affected order ids.
 
 **Files:** `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
 
@@ -76,12 +76,29 @@ python -m evals.harness --cases evals/examples.jsonl
 
 ```bash
 # no key needed: run a structured request straight through the compiler
-python -m governed_metrics_agent.ask --request '{"metric":"order_count","dimensions":["order_status"]}'
-# check that every metric in the catalog compiles against the database
+python -m governed_metrics_agent.ask --request '{"metric":"final_sales","time_range":{"start":"2018-01-01","end":"2019-01-01"}}'
+# list data-check IDs, or list the order ids that break one check
+python -m governed_metrics_agent.ask --flags list
+python -m governed_metrics_agent.ask --flags delivered_without_payment
+# check that every metric and data check compiles against the database
 python -m governed_metrics_agent.ask --check
 # with a key for the router provider (default XAI_API_KEY), plain English:
-python -m governed_metrics_agent.ask "How many orders were placed in 2017, by month?"
+python -m governed_metrics_agent.ask "How many final sales were there in 2018?"
 ```
+
+The answer always comes first. Data flags, if any, follow it:
+
+```
+Final sales: 52,783
+
+Data flags for this period:
+CRITICAL: 479 orders: canceled or unavailable but a payment is on record; check if we have reimbursed the customer in other data sets (the data cannot show whether the customer was charged or the payment was only authorized). [canceled_or_unavailable_with_payment]
+WARNING: 6 orders: delivered but the delivery date is missing. [delivered_without_delivery_date]
+WARNING: 1 order: canceled but a delivery date is on record. [canceled_with_delivery_date]
+WARNING: 119 orders: payment amount does not match order cost (vouchers and installments can cause this). [payment_does_not_match_order_cost]
+```
+
+(`52,176` / the 2018 flag counts above are from the real Olist file via `--request`, no LLM. Counts change with the time range; a period with nothing to report prints only the answer.)
 
 The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB`, then `data/olist.duckdb`, then `/workspace/forge/data/olist.duckdb`. A match on a catalog refusal `pattern` is refused before any model call.
 
@@ -114,7 +131,7 @@ ambiguous_terms:              # optional; a bare term with no metric label asks 
 checks:                       # optional; data-quality rules run in code after the answer
   - id: str                   # [a-z][a-z0-9_]*, unique
     description: str          # plain language, shown to the user; "this should never happen"
-    severity: critical|warning   # critical = top of the answer, warning = short footnote
+    severity: critical|warning   # listed after the answer; CRITICAL first, then WARNING
     applies_to: all | [metric id]
     orders_sql: str           # a SELECT returning order_id for every violating order (alias orders as o)
     unit: str                 # optional note, default "orders"

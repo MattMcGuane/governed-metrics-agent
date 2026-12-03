@@ -104,9 +104,9 @@ checks:
     unit: "orders"
 
   - id: canceled_or_unavailable_with_payment
-    severity: warning
+    severity: critical
     applies_to: all
-    description: "canceled or unavailable but a payment is on record; check for refunds or voids (the data cannot show whether the customer was charged or the payment was only authorized)"
+    description: "canceled or unavailable but a payment is on record; check if we have reimbursed the customer in other data sets (the data cannot show whether the customer was charged or the payment was only authorized)"
     orders_sql: >
       SELECT o.order_id FROM orders o
       WHERE o.order_status IN ('canceled', 'unavailable')

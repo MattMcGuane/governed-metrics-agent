@@ -221,19 +221,26 @@ def check_checks(catalog: Catalog, db_path: Path | str) -> list[str]:
     return problems
 
 
-def format_flags(report: FlagReport) -> tuple[list[str], list[str]]:
-    """(top lines for critical flags, footnote lines for warnings). Empty when clean."""
-    top: list[str] = []
+def format_flags(report: FlagReport) -> list[str]:
+    """Lines for the flags section that follows the answer. Empty when clean.
+
+    CRITICAL flags are listed first, then WARNING lines. Zero-count checks
+    are already omitted from the report, so this is silent when nothing fired.
+    """
+    if not report.flags:
+        return []
+    lines = ["Data flags for this period:"]
     for f in report.critical:
         if f.error:
-            top.append(f"Data flag: {f.message}")
+            lines.append(f"CRITICAL: {f.message}")
         elif f.kind == "reconciliation":
             note = ""
             same = [x.check_id for x in report.critical if x.kind == "check" and x.count == abs(f.count or 0)]
             if same:
                 note = f"; same count as {same[0]}"
-            top.append(f"Data flag: {f.message}{note}.")
+            lines.append(f"CRITICAL: {f.message}{note}.")
         else:
-            top.append(f"Data flag: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
-    notes = [f"- {_plural(f.count or 0)}: {f.message}. [{f.check_id}]" for f in report.warnings]
-    return top, notes
+            lines.append(f"CRITICAL: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
+    for f in report.warnings:
+        lines.append(f"WARNING: {_plural(f.count or 0)}: {f.message}. [{f.check_id}]")
+    return lines

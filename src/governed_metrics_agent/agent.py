@@ -85,16 +85,13 @@ class AskResult:
 
     @property
     def display(self) -> str:
-        """Critical flags first, then the answer, then warnings as short notes.
+        """The plain answer first, then a flags section (CRITICAL, then WARNING).
 
-        Zero-count checks are never listed. `answer` stays the plain answer."""
-        top, notes = format_flags(self.flags)
-        parts = []
-        if top:
-            parts.append("\n".join(top))
-        parts.append(self.answer)
-        if notes:
-            parts.append("Notes on data quality for this period:\n" + "\n".join(notes))
+        Zero-count checks are never listed. `answer` stays the number only."""
+        parts = [self.answer]
+        flag_lines = format_flags(self.flags)
+        if flag_lines:
+            parts.append("\n".join(flag_lines))
         return "\n\n".join(parts)
 
 

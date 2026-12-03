@@ -113,10 +113,15 @@ def test_real_catalog_has_the_five_checks_with_agreed_severities(catalog) -> Non
     assert [c.id for c in catalog.checks] == CHECK_IDS
     sev = {c.id: c.severity for c in catalog.checks}
     assert sev["delivered_without_payment"] == "critical"
-    assert all(v == "warning" for k, v in sev.items() if k != "delivered_without_payment")
+    assert sev["canceled_or_unavailable_with_payment"] == "critical"
+    assert {k for k, v in sev.items() if v == "warning"} == {
+        "delivered_without_delivery_date",
+        "canceled_with_delivery_date",
+        "payment_does_not_match_order_cost",
+    }
     assert all(c.applies_to is None for c in catalog.checks)
     refund = next(c for c in catalog.checks if c.id == "canceled_or_unavailable_with_payment")
-    assert "check for refunds or voids" in refund.description
+    assert "check if we have reimbursed the customer in other data sets" in refund.description
     assert "kept" not in refund.description  # never claims money was kept
 
 
@@ -217,7 +222,7 @@ def test_run_checks_orders_critical_first_and_counts(catalog, dirty_db) -> None:
 def test_clean_data_raises_no_flags_and_adds_no_noise(catalog, clean_db) -> None:
     report = run_checks(catalog, MetricRequest("total_sales"), clean_db)
     assert report.flags == () and report.reconciliation_skipped is None
-    assert format_flags(report) == ([], [])
+    assert format_flags(report) == []
 
 
 # ---- scoping -----------------------------------------------------------------
@@ -264,8 +269,8 @@ def test_reconciliation_gap_is_critical_and_explained(catalog, dirty_db) -> None
     recon = next(f for f in report.flags if f.kind == "reconciliation")
     assert recon.severity == "critical" and recon.count == 1
     assert "final + cancelled + open sales = 7" in recon.message and "total sales = 8" in recon.message
-    top, _ = format_flags(report)
-    assert any("reconciliation gap of 1" in line and "same count as delivered_without_payment" in line for line in top)
+    lines = format_flags(report)
+    assert any("CRITICAL:" in line and "reconciliation gap of 1" in line and "same count as delivered_without_payment" in line for line in lines)
 
 
 def test_reconciliation_holds_when_there_is_no_gap(catalog, clean_db) -> None:
@@ -319,8 +324,8 @@ def test_failing_check_query_is_reported(dirty_db) -> None:
     broken = next(f for f in report.flags if f.check_id == "broken_check")
     assert broken.error and broken.severity == "critical" and "no_such_table" in broken.error
     assert "delivered_without_payment" in counts(report)  # others still ran
-    top, _ = format_flags(report)
-    assert any("check 'broken_check' could not be evaluated" in line for line in top)
+    lines = format_flags(report)
+    assert any("CRITICAL:" in line and "check 'broken_check' could not be evaluated" in line for line in lines)
 
 
 def test_check_checks_flags_wrong_output_column(dirty_db) -> None:
@@ -345,20 +350,24 @@ def make_agent(catalog, models_yaml, db, reply, tmp_path):
     return Agent(catalog, db, router=router, logger=CostLogger(tmp_path / "c.jsonl", book=PriceBook.load())), router
 
 
-def test_answer_shows_critical_on_top_then_answer_then_warning_footnotes(catalog, dirty_db, models_yaml, tmp_path) -> None:
+def test_answer_comes_first_then_critical_then_warnings(catalog, dirty_db, models_yaml, tmp_path) -> None:
     agent, _ = make_agent(catalog, models_yaml, dirty_db, '{"metric": "total_sales"}', tmp_path)
     res = agent.ask("how many total sales")
     lines = res.display.splitlines()
-    assert lines[0].startswith("Data flag: 1 order: delivered but no payment on record")
-    assert lines[1].startswith("Data flag: reconciliation gap of 1")
-    assert res.answer == "Total sales: 8" and res.answer in lines
-    assert lines.index(res.answer) > 1
-    notes_at = lines.index("Notes on data quality for this period:")
-    assert notes_at > lines.index(res.answer)
-    footnotes = lines[notes_at + 1 :]
-    assert len(footnotes) == 4 and all(n.startswith("- ") for n in footnotes)
-    assert any("2 orders: canceled or unavailable but a payment is on record; check for refunds or voids" in n for n in footnotes)
-    assert not any("critical" in n for n in footnotes)
+    assert res.answer == "Total sales: 8"
+    assert lines[0] == res.answer
+    heading = lines.index("Data flags for this period:")
+    assert heading > 0
+    flag_lines = lines[heading + 1 :]
+    critical = [n for n in flag_lines if n.startswith("CRITICAL:")]
+    warnings = [n for n in flag_lines if n.startswith("WARNING:")]
+    assert flag_lines == critical + warnings
+    assert any("1 order: delivered but no payment on record" in n for n in critical)
+    assert any("reconciliation gap of 1" in n for n in critical)
+    assert any("2 orders: canceled or unavailable but a payment is on record; check if we have reimbursed the customer in other data sets" in n for n in critical)
+    assert len(warnings) == 3
+    assert all(n.startswith("WARNING:") for n in warnings)
+    assert not any(n.startswith("CRITICAL:") or n.startswith("Data flag:") for n in lines[:heading])
 
 
 def test_clean_answer_has_no_flag_noise(catalog, clean_db, models_yaml, tmp_path) -> None:
@@ -425,7 +434,10 @@ def test_cli_request_path_prints_flags_and_flags_drilldown(dirty_db, capsys, mon
     base = ["--metrics", str(REAL_CATALOG), "--db", str(dirty_db)]
     assert ask_main(base + ["--request", '{"metric":"total_sales"}']) == 0
     out = capsys.readouterr().out
-    assert out.startswith("Data flag: 1 order: delivered but no payment")
+    assert out.startswith("Total sales:")
+    assert "Data flags for this period:" in out
+    assert "CRITICAL: 1 order: delivered but no payment" in out
+    assert out.index("Total sales:") < out.index("Data flags for this period:")
     assert ask_main(base + ["--flags", "list"]) == 0
     assert "delivered_without_payment [critical]" in capsys.readouterr().out
     assert ask_main(base + ["--flags", "delivered_without_payment", "--limit", "5"]) == 0
@@ -459,7 +471,12 @@ def test_real_data_flags_and_reconciliation_gap(catalog, olist_db) -> None:
     assert got["canceled_with_delivery_date"] == 6
     assert got["payment_does_not_match_order_cost"] == 246
     assert got["reconciliation"] == 1  # = the delivered-without-payment order
-    # the unpaid order was bought in 2016: 2018 has no critical flag at all
+    # the unpaid order was bought in 2016, so 2018 has no reconciliation gap,
+    # but canceled/unavailable-with-payment is now critical and fires on 479 orders.
     r2018 = run_checks(catalog, validate_request(catalog, {"metric": "total_sales", "time_range": {"start": "2018-01-01", "end": "2019-01-01"}}), olist_db)
-    assert r2018.critical == () and "reconciliation" not in counts(r2018)
-    assert counts(r2018)["payment_does_not_match_order_cost"] == 119
+    got2018 = counts(r2018)
+    assert "reconciliation" not in got2018
+    assert "delivered_without_payment" not in got2018
+    assert {f.check_id: f.severity for f in r2018.critical} == {"canceled_or_unavailable_with_payment": "critical"}
+    assert got2018["canceled_or_unavailable_with_payment"] == 479
+    assert got2018["payment_does_not_match_order_cost"] == 119
