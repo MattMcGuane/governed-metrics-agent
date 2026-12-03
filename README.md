@@ -69,7 +69,7 @@ python -m governed_metrics_agent.ask "How many orders were placed in 2017, by mo
 
 The CLI prints the catalog it used (and warns when that is the EXAMPLE), the metric, the exact SQL and parameters, and token / dollar / latency for the model call. Cost lines append to `logs/calls.jsonl` (gitignored). The database defaults to `$OLIST_DB`, then `data/olist.duckdb`, then `/workspace/forge/data/olist.duckdb`. A match on a catalog refusal `pattern` is refused before any model call.
 
-**How the design works:** the model only ever chooses `{metric, dimensions[], time_range{start,end,grain}, filters[]}` from the catalog, or `{refuse: true, reason}`. Unknown names, extra keys, or malformed JSON are refused (fail closed). SQL comes only from the YAML definitions plus bound parameters, runs on a read-only connection with external access disabled, as a single SELECT, with a row cap and a timeout. See `docs/decision-log.md` for the tradeoffs.
+**How the design works:** the model only ever chooses `{metric, dimensions[], time_range{start,end,grain}, filters[]}` from the catalog, or `{refuse: true, reason}`, or `{clarify: true, question, options[]}`. Unknown names, extra keys, or malformed JSON are refused (fail closed). SQL comes only from the YAML definitions plus bound parameters, runs on a read-only connection with external access disabled, as a single SELECT, with a row cap and a timeout. See `docs/decision-log.md` for the tradeoffs.
 
 ### Catalog schema (`metrics/metrics.yaml`)
 
@@ -80,16 +80,26 @@ metrics:
     label: str
     description: str
     owner: str
-    expression: str           # SQL aggregate over the aliases in `from`
+    expression: str           # SQL aggregate over the aliases in `from` (omit when unsupported)
     from: str                 # tables + joins (aliases: orders o, order_items oi, order_payments p, customers c, products pr)
     filters: [str]            # predicates always applied (optional)
     time_column: str|null     # used by time_range (optional)
     dimensions: {name: sql}   # allowed group-by / filter names (optional)
+    status: active|unsupported  # optional, default active
+    unsupported_reason: str   # required when status is unsupported
 refusals:                     # optional
   - topic: str
     reason: str
     pattern: str              # optional regex; a match refuses without an LLM call
+ambiguous_terms:              # optional; a bare term with no metric label asks a clarification, no LLM call
+  - term: str                 # e.g. sales; add a second entry for a synonym such as revenue
+    question: str
+    options: [metric id]      # at least two ids from this catalog
 ```
+
+The model may also return `{clarify: true, question, options[]}` or select an unsupported metric. An unsupported metric is answered as `defined but this dataset has no data for it: <reason>` and never runs SQL. CLI exit codes: 0 answered or unsupported, 4 clarification, 3 refused/invalid, 2 catalog or missing key.
+
+Proposed additions (not merged, not loaded automatically): `metrics/ambiguous_terms.proposed.yaml` and `metrics/returned_sales.proposed.yaml`. Copy those fragments into `metrics/metrics.yaml` yourself; do not edit existing metric definitions or filters.
 
 Unknown keys are errors. Mind join fan-out: aggregate at the order grain (`COUNT(DISTINCT o.order_id)`) or pre-aggregate inside `from`; the compiler does not rewrite joins.
 
