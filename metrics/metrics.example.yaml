@@ -27,6 +27,9 @@
 #     - term:     str             # bare word (e.g. sales). A synonym is a second entry (e.g. revenue)
 #       question: str             # asked of the user
 #       options:  [metric id]     # at least two ids from this catalog
+#   checks:                       # optional list of data-quality rules
+#     - id: str, description: str, severity: critical|warning,
+#       applies_to: all|[metric ids], orders_sql: SELECT returning order_id, unit: str (optional)
 #
 # Aliases available in `from`: orders o, order_items oi, order_payments p,
 # customers c, products pr (use whichever the metric needs).

@@ -241,3 +241,47 @@ def compile_request(
     if request.dimensions:
         notes.append(f"{metric.id}: grouped rows may overlap if a dimension needs a one-to-many join; see the metric description")
     return CompiledQuery(metric.id, sql, tuple(params), tuple(columns), row_cap, tuple(notes))
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The orders an answer covers: the metric's FROM, plus ONLY the request's
+    time range and filters. The metric's own baked-in filters are left out on
+    purpose, so a data check can see orders the metric excluded (for example a
+    delivered order with no payment, which final_sales leaves out)."""
+
+    metric_id: str
+    from_clause: str
+    where: tuple[str, ...]
+    params: tuple[Any, ...]
+
+
+def compile_scope(catalog: Catalog, request: MetricRequest) -> Scope:
+    metric = catalog.metrics.get(request.metric)
+    if metric is None:
+        raise RequestError(f"unknown metric {request.metric!r}")
+    if metric.is_unsupported:
+        raise RequestError(f"metric {metric.id!r} is unsupported and has no scope")
+    where: list[str] = []
+    params: list[Any] = []
+    tr = request.time_range
+    if tr and (tr.start or tr.end) and metric.time_column is None:
+        raise RequestError(f"metric {metric.id!r} has no time_column")
+    if tr and tr.start:
+        where.append(f"CAST({metric.time_column} AS TIMESTAMP) >= CAST(? AS TIMESTAMP)")
+        params.append(tr.start.isoformat())
+    if tr and tr.end:
+        where.append(f"CAST({metric.time_column} AS TIMESTAMP) < CAST(? AS TIMESTAMP)")
+        params.append(tr.end.isoformat())
+    for f in request.filters:
+        if f.dimension not in metric.dimensions or f.op not in OPS:
+            raise RequestError(f"invalid filter {f!r}")
+        expr = f"({metric.dimensions[f.dimension]})"
+        if f.op in ("in", "not_in"):
+            marks = ", ".join("?" for _ in f.value)
+            where.append(f"{expr} {OPS[f.op]} ({marks})")
+            params.extend(f.value)
+        else:
+            where.append(f"{expr} {OPS[f.op]} ?")
+            params.append(f.value)
+    return Scope(metric.id, metric.from_clause, tuple(where), tuple(params))

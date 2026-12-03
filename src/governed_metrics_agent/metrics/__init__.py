@@ -13,6 +13,7 @@ from governed_metrics_agent.metrics.guard import UnsafeSQLError
 from governed_metrics_agent.metrics.loader import (
     Catalog,
     AmbiguousTerm,
+    Check,
     CatalogError,
     Metric,
     Refusal,
@@ -49,6 +50,7 @@ __all__ = [
     "run_compiled",
     "validate_request",
     "AmbiguousTerm",
+    "Check",
     "CatalogError",
     "Metric",
     "Refusal",

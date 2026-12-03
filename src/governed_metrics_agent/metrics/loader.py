@@ -20,7 +20,10 @@ REAL_CATALOG = REPO_ROOT / "metrics" / "metrics.yaml"
 EXAMPLE_CATALOG = REPO_ROOT / "metrics" / "metrics.example.yaml"
 
 SUPPORTED_VERSION = 1
-TOP_KEYS = {"version", "metrics", "refusals", "ambiguous_terms"}
+TOP_KEYS = {"version", "metrics", "refusals", "ambiguous_terms", "checks"}
+SEVERITIES = ("critical", "warning")
+CHECK_REQUIRED = {"id", "description", "severity", "applies_to", "orders_sql"}
+CHECK_OPTIONAL = {"unit"}
 ACTIVE = "active"
 UNSUPPORTED = "unsupported"
 METRIC_STATUSES = {ACTIVE, UNSUPPORTED}
@@ -80,11 +83,32 @@ class AmbiguousTerm:
 
 
 @dataclass(frozen=True)
+class Check:
+    """A plain-language "this should never happen" rule over orders.
+
+    `orders_sql` is a SELECT returning the order_id of every violating order.
+    The runner intersects it with the question's scope (time range + filters).
+    `applies_to` is None for all metrics, else the metric ids that show it.
+    """
+
+    id: str
+    description: str
+    severity: str
+    applies_to: tuple[str, ...] | None
+    orders_sql: str
+    unit: str = "orders"
+
+    def applies(self, metric_id: str) -> bool:
+        return self.applies_to is None or metric_id in self.applies_to
+
+
+@dataclass(frozen=True)
 class Catalog:
     version: int
     metrics: dict[str, Metric]
     refusals: tuple[Refusal, ...]
     ambiguous_terms: tuple[AmbiguousTerm, ...] = ()
+    checks: tuple[Check, ...] = ()
     source: Path | None = None
     is_example: bool = False
 
@@ -106,6 +130,7 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
         metrics=catalog.metrics,
         refusals=catalog.refusals,
         ambiguous_terms=catalog.ambiguous_terms,
+        checks=catalog.checks,
         source=p,
         is_example=p.name.endswith(".example.yaml"),
     )
@@ -187,7 +212,54 @@ def parse_catalog(raw: Any, source: str = "<catalog>") -> Catalog:
         metrics=metrics,
         refusals=tuple(refusals),
         ambiguous_terms=ambiguous,
+        checks=_parse_checks(raw.get("checks") or [], metrics, source),
     )
+
+
+def _parse_checks(raw_checks: Any, metrics: dict[str, Metric], source: str) -> tuple[Check, ...]:
+    if not isinstance(raw_checks, list):
+        raise _err(source, "checks", "must be a list")
+    seen: set[str] = set()
+    checks: list[Check] = []
+    for i, item in enumerate(raw_checks):
+        where = f"checks[{i}]"
+        if not isinstance(item, dict):
+            raise _err(source, where, "must be a mapping")
+        _check_keys(item, CHECK_REQUIRED, CHECK_OPTIONAL, source, where)
+        cid = item["id"]
+        if not isinstance(cid, str) or not _ID_RE.match(cid):
+            raise _err(source, f"{where}.id", "must match [a-z][a-z0-9_]*")
+        if cid in seen:
+            raise _err(source, f"{where}.id", f"duplicate check id {cid!r}")
+        seen.add(cid)
+        severity = item["severity"]
+        if severity not in SEVERITIES:
+            raise _err(source, f"{where}.severity", f"must be one of {list(SEVERITIES)}")
+        applies = item["applies_to"]
+        if applies == "all":
+            applies_to = None
+        elif isinstance(applies, list) and applies:
+            for mid in applies:
+                if not isinstance(mid, str) or mid not in metrics:
+                    known = ", ".join(metrics) or "(none)"
+                    raise _err(source, f"{where}.applies_to", f"unknown metric {mid!r}; catalog has: {known}")
+            applies_to = tuple(applies)
+        else:
+            raise _err(source, f"{where}.applies_to", "must be 'all' or a non-empty list of metric ids")
+        sql = _safe_sql(item["orders_sql"], source, f"{where}.orders_sql")
+        if not re.match(r"^(select|with)\b", sql, re.IGNORECASE):
+            raise _err(source, f"{where}.orders_sql", "must be a SELECT that returns order_id")
+        checks.append(
+            Check(
+                id=cid,
+                description=_str(item["description"], source, f"{where}.description"),
+                severity=severity,
+                applies_to=applies_to,
+                orders_sql=sql,
+                unit=_str(item.get("unit", "orders"), source, f"{where}.unit"),
+            )
+        )
+    return tuple(checks)
 
 
 def _parse_metric(mid: str, body: dict[str, Any], source: str, where: str) -> Metric:

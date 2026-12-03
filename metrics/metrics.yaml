@@ -81,3 +81,68 @@ metrics:
     owner: "Matthew McGuane"
     status: unsupported
     unsupported_reason: "Olist has no returns, refunds, or return status data"
+
+# ---------------------------------------------------------------------------
+# Data-validation checks. Each one is a plain-language "this should never
+# happen" rule. orders_sql returns the order_id of every order that breaks the
+# rule. The agent runs them in code (never in the LLM), limited to the same
+# time range and filters as the question, and shows the counts next to the
+# answer. critical = shown at the top; warning = shown as a short note.
+# These are data-quality flags, not a judgement about what happened to a
+# customer's money: Olist cannot show whether a payment was charged or only
+# authorized.
+# ---------------------------------------------------------------------------
+checks:
+  - id: delivered_without_payment
+    severity: critical
+    applies_to: all
+    description: "delivered but no payment on record, possible fulfillment-before-payment problem"
+    orders_sql: >
+      SELECT o.order_id FROM orders o
+      WHERE o.order_status = 'delivered'
+      AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.order_id)
+    unit: "orders"
+
+  - id: canceled_or_unavailable_with_payment
+    severity: warning
+    applies_to: all
+    description: "canceled or unavailable but a payment is on record; check for refunds or voids (the data cannot show whether the customer was charged or the payment was only authorized)"
+    orders_sql: >
+      SELECT o.order_id FROM orders o
+      WHERE o.order_status IN ('canceled', 'unavailable')
+      AND EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.order_id)
+    unit: "orders"
+
+  - id: delivered_without_delivery_date
+    severity: warning
+    applies_to: all
+    description: "delivered but the delivery date is missing"
+    orders_sql: >
+      SELECT o.order_id FROM orders o
+      WHERE o.order_status = 'delivered'
+      AND o.order_delivered_customer_date IS NULL
+    unit: "orders"
+
+  - id: canceled_with_delivery_date
+    severity: warning
+    applies_to: all
+    description: "canceled but a delivery date is on record"
+    orders_sql: >
+      SELECT o.order_id FROM orders o
+      WHERE o.order_status = 'canceled'
+      AND o.order_delivered_customer_date IS NOT NULL
+    unit: "orders"
+
+  - id: payment_does_not_match_order_cost
+    severity: warning
+    applies_to: all
+    description: "payment amount does not match order cost (vouchers and installments can cause this)"
+    orders_sql: >
+      SELECT o.order_id FROM orders o
+      JOIN (SELECT order_id, SUM(payment_value) AS paid FROM order_payments GROUP BY 1) pay
+        ON pay.order_id = o.order_id
+      JOIN (SELECT order_id, SUM(price + freight_value) AS cost FROM order_items GROUP BY 1) itm
+        ON itm.order_id = o.order_id
+      WHERE o.order_status = 'delivered'
+      AND ABS(pay.paid - itm.cost) > 1
+    unit: "orders; compared in BRL, flagged when the totals differ by more than 1 BRL"
