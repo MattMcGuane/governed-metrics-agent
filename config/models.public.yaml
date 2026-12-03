@@ -1,0 +1,21 @@
+# Role config for the public read-only demo (GMA_PUBLIC=1).
+# Default is Groq's free plan. Swap `provider` / `model` here (or point
+# MODELS_CONFIG at another file) to use a paid router instead. No code change
+# required. Never commit a key.
+#
+# Env: GROQ_API_KEY (see https://console.groq.com/keys)
+# Free-plan limits, checked 2026-12-02: 30 RPM, 1K RPD, 8K TPM, 200K TPD.
+# Verify on the Groq console limits page; they can change.
+#
+# reasoning_effort: low keeps router calls small against the 8K tokens-per-minute
+# cap. The stable prompt prefix is about 1,200 tokens (characters/4).
+
+roles:
+  router:
+    provider: groq
+    model: openai/gpt-oss-120b
+    reasoning_effort: low
+  sql_writer:
+    provider: groq
+    model: openai/gpt-oss-20b
+    reasoning_effort: low

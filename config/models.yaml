@@ -7,7 +7,13 @@
 #   openai:    OPENAI_API_KEY
 #   anthropic: ANTHROPIC_API_KEY
 #   gemini:    GEMINI_API_KEY  (GOOGLE_API_KEY is also accepted by the SDK)
+#   groq:      GROQ_API_KEY  (free plan; Chat Completions at https://api.groq.com/openai/v1)
 #   fake:      no key (offline / tests)
+#
+# The public Render demo uses config/models.public.yaml (Groq, openai/gpt-oss-120b,
+# with openai/gpt-oss-20b as a cheaper fallback on the sql_writer role). Swap the
+# provider in that file (or point MODELS_CONFIG at another file) to use a paid
+# model instead. This file stays the local default (xAI).
 #
 # Prices were checked 2026-12-01 — see config/prices.yaml and radar.md.
 

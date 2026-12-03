@@ -94,3 +94,8 @@ def render_user_message(question: str) -> str:
 def prefix_fingerprint(system_prompt: str) -> str:
     """Short stable id, used as prompt_cache_key so identical prefixes share a cache."""
     return "gma-" + hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16]
+
+
+def approx_tokens(text: str) -> int:
+    """Rough token count (characters / 4). Not a billing tokenizer and not a claim."""
+    return 0 if not text else max(1, len(text) // 4)

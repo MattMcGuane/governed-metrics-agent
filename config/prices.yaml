@@ -189,3 +189,23 @@ providers:
         input_per_mtok: 0.10
         cached_input_per_mtok: 0.01
         output_per_mtok: 0.40
+
+  groq:
+    source: https://console.groq.com/docs/models
+    notes: >
+      free plan, rate limited: 30 RPM, 1K RPD, 8K TPM, 200K TPD per Groq docs
+      checked 2026-12-02; verify on console limits page. Price is 0 on the
+      free plan (not a paid token rate). Hugging Face removed free inference
+      credits on 2026-10-07, which is why this demo uses Groq's free plan.
+    models:
+      openai/gpt-oss-120b:
+        context_window: 131072
+        input_per_mtok: 0
+        cached_input_per_mtok: 0
+        output_per_mtok: 0
+      openai/gpt-oss-20b:
+        context_window: 131072
+        input_per_mtok: 0
+        cached_input_per_mtok: 0
+        output_per_mtok: 0
+        notes: "Cheaper/smaller fallback on the same free plan."

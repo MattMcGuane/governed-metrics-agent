@@ -2,7 +2,8 @@
 
 Callers should depend on the Provider protocol and a role name
 (router, sql_writer), not on a specific vendor class. Swap vendors by
-editing the YAML (or pointing MODELS_CONFIG at another file).
+editing the YAML (or pointing MODELS_CONFIG at another file). Groq is
+the public-demo option (config/models.public.yaml); xAI stays the local default.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from governed_metrics_agent.llm.errors import MissingAPIKeyError
 
 DEFAULT_MODELS_PATH = Path(__file__).resolve().parents[3] / "config" / "models.yaml"
 
-KNOWN_PROVIDERS = ("xai", "openai", "anthropic", "gemini", "fake")
+KNOWN_PROVIDERS = ("xai", "openai", "anthropic", "gemini", "groq", "fake")
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ def make_provider(
     clients: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> Any:
-    """Construct a provider by short name (xai, openai, anthropic, gemini, fake).
+    """Construct a provider by short name (xai, openai, anthropic, gemini, groq, fake).
 
     Pass `client=` to inject a mock (used in tests; no network, no key).
     Pass `clients=` when the name is looked up from a mapping, same idea.
@@ -86,6 +87,7 @@ def make_provider(
         "openai": _build_openai,
         "anthropic": _build_anthropic,
         "gemini": _build_gemini,
+        "groq": _build_groq,
         "fake": _build_fake,
     }
     if key not in builders:
@@ -174,6 +176,12 @@ def _build_gemini(client: Any | None = None, **kwargs: Any) -> Any:
     from governed_metrics_agent.llm.gemini_provider import GeminiProvider
 
     return GeminiProvider(client=client, **kwargs)
+
+
+def _build_groq(client: Any | None = None, **kwargs: Any) -> Any:
+    from governed_metrics_agent.llm.groq import GroqProvider
+
+    return GroqProvider(client=client, **kwargs)
 
 
 def _build_fake(client: Any | None = None, **kwargs: Any) -> Any:
