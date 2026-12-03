@@ -1,0 +1,83 @@
+# Matthew McGuane's ruling, 2026-12-02. Sales is never answered alone:
+# the agent must ask which of these metrics is meant.
+# Unit: number of orders (not currency). Source: Olist orders table.
+version: 1
+
+ambiguous_terms:
+  - term: sales
+    question: "Total sales (all orders placed), or final sales (delivered and paid)? You can also choose cancelled sales (canceled or unavailable) or open sales (placed but not yet complete)."
+    options: [total_sales, final_sales, cancelled_sales, open_sales]
+  - term: revenue
+    question: "Total sales (all orders placed), or final sales (delivered and paid)? You can also choose cancelled sales (canceled or unavailable) or open sales (placed but not yet complete)."
+    options: [total_sales, final_sales, cancelled_sales, open_sales]
+
+metrics:
+  total_sales:
+    label: "Total sales"
+    description: >
+      All sales orders placed, regardless of outcome: completed, cancelled,
+      unavailable, returned, or still in progress. This is the all-inclusive
+      count of orders placed and is NOT a measure of revenue earned.
+    owner: "Matthew McGuane"
+    expression: "COUNT(DISTINCT o.order_id)"
+    from: "orders o JOIN customers c ON c.customer_id = o.customer_id"
+    filters: []
+    time_column: "o.order_purchase_timestamp"
+    dimensions: &dims
+      month: "strftime(CAST(o.order_purchase_timestamp AS TIMESTAMP), '%Y-%m')"
+      order_status: "o.order_status"
+      customer_state: "c.customer_state"
+
+  final_sales:
+    label: "Final sales"
+    description: >
+      Sales that were successfully delivered and paid for. This number can
+      still change while the return policy window is open, because a final
+      sale can later become a returned sale. Shipped-but-not-delivered orders
+      are not final, since they can fail to arrive.
+    owner: "Matthew McGuane"
+    expression: "COUNT(DISTINCT o.order_id)"
+    from: "orders o JOIN customers c ON c.customer_id = o.customer_id"
+    filters:
+      - "o.order_status = 'delivered'"
+      - "EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id = o.order_id)"
+    time_column: "o.order_purchase_timestamp"
+    dimensions: *dims
+
+  cancelled_sales:
+    label: "Cancelled sales"
+    description: >
+      Sales that were placed successfully but did not complete or deliver.
+      Includes orders with status canceled and status unavailable. Returned
+      orders are a separate metric and are not counted here.
+    owner: "Matthew McGuane"
+    expression: "COUNT(DISTINCT o.order_id)"
+    from: "orders o JOIN customers c ON c.customer_id = o.customer_id"
+    filters:
+      - "o.order_status IN ('canceled', 'unavailable')"
+    time_column: "o.order_purchase_timestamp"
+    dimensions: *dims
+
+  open_sales:
+    label: "Open sales"
+    description: >
+      Sales placed but not yet complete: status shipped, invoiced, processing,
+      created, or approved. Shipped orders are open because they can still
+      fail to arrive. Open sales move into final or cancelled over time.
+    owner: "Matthew McGuane"
+    expression: "COUNT(DISTINCT o.order_id)"
+    from: "orders o JOIN customers c ON c.customer_id = o.customer_id"
+    filters:
+      - "o.order_status IN ('shipped', 'invoiced', 'processing', 'created', 'approved')"
+    time_column: "o.order_purchase_timestamp"
+    dimensions: *dims
+
+  returned_sales:
+    label: "Returned sales"
+    description: >
+      Sales that were a final sale but were returned or voided during the
+      return policy period. Returned orders are a separate metric from
+      cancelled sales and later subtract from final sales.
+    owner: "Matthew McGuane"
+    status: unsupported
+    unsupported_reason: "Olist has no returns, refunds, or return status data"
