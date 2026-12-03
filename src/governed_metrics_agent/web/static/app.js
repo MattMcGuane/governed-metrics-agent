@@ -36,9 +36,23 @@
       ex.textContent = " Example catalog in use.";
       box.append(document.createElement("br"), ex);
     }
-    $("#hint").textContent = s.model.live
-      ? "Free-text questions go to the model. Quick picks marked 'no model needed' and the metric picker never do."
-      : "No key is set, so free-text questions that need the model will say so (needs " + s.model.key_env + "). Everything marked 'no model needed' works as is.";
+    const banner = $("#public-banner");
+    if (banner) banner.hidden = !s.public;
+    if (s.public) {
+      const banner = $("#public-banner");
+      if (banner && s.banner) {
+        const link = banner.querySelector("a");
+        banner.childNodes[0].textContent = s.banner + ". ";
+        if (link && s.repo) link.href = s.repo;
+      }
+      $("#hint").textContent = s.model.live
+        ? "Free-text questions use a free open model (rate limited). Quick picks and the metric picker never need the model."
+        : "The live model is not configured on this demo. Quick picks and the metric picker still run without a model.";
+    } else {
+      $("#hint").textContent = s.model.live
+        ? "Free-text questions go to the model. Quick picks marked 'no model needed' and the metric picker never do."
+        : "No key is set, so free-text questions that need the model will say so (needs " + s.model.key_env + "). Everything marked 'no model needed' works as is.";
+    }
     return s;
   }
 

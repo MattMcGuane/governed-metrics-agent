@@ -19,6 +19,9 @@ STATES = {
     "invalid": ("Couldn't answer", "failed"),
     "error": ("Couldn't answer", "failed"),
     "needs_key": ("Needs a model key", "needs-key"),
+    "disabled": ("Live model is disabled", "disabled"),
+    "limited": ("Free model limit reached", "limited"),
+    "busy": ("Model is busy", "busy"),
 }
 
 

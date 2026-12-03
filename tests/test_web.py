@@ -61,13 +61,14 @@ class Boom:
         raise AssertionError("the model must not be called on this path")
 
 
-def make_app(catalog, db, router, tmp_path, models_config=None):
+def make_app(catalog, db, router, tmp_path, models_config=None, public=False):
     return App(
         catalog,
         db,
         router,
         logger=CostLogger(tmp_path / "calls.jsonl", book=PriceBook.load()),
         models_config=models_config,
+        public=public,
     )
 
 
@@ -304,7 +305,8 @@ def test_page_and_static_files_are_self_contained(running) -> None:
     status, headers, body = call(running, "GET", "/")
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     page = body.decode()
-    assert "http://" not in page.replace("http://127.0.0.1", "") and "https://" not in page
+    stripped = page.replace("http://127.0.0.1", "").replace("https://github.com/MattMcGuane/governed-metrics-agent", "")
+    assert "http://" not in stripped and "https://" not in stripped
     for quick in ("sales", "what is our profit", "what is the outlook for orders", "Final sales by month in 2017", "Returned sales"):
         assert quick in call(running, "GET", "/static/app.js")[2].decode()
     assert "default-src 'self'" in headers["Content-Security-Policy"]

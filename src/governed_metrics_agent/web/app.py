@@ -7,6 +7,7 @@ SQL. The only extra work is shaping an AskResult into JSON and HTML.
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import os
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from governed_metrics_agent.agent import (
     AskResult,
 )
 from governed_metrics_agent.costs.logger import CostLogger
-from governed_metrics_agent.llm.errors import MissingAPIKeyError
+from governed_metrics_agent.llm.errors import MissingAPIKeyError, ModelBusyError
 from governed_metrics_agent.llm.factory import load_models_config
 from governed_metrics_agent.metrics.checks import (
     MAX_DRILL_LIMIT,
@@ -27,12 +28,27 @@ from governed_metrics_agent.metrics.checks import (
     reconciliation_note,
 )
 from governed_metrics_agent.metrics.compiler import MetricRequest
-from governed_metrics_agent.metrics.loader import Catalog
+from governed_metrics_agent.metrics.loader import REPO_ROOT, Catalog
+from governed_metrics_agent.prompt import approx_tokens
 from governed_metrics_agent.web import render
+from governed_metrics_agent.web.caps import CapExceeded, DemoCaps, LIMIT_MESSAGE
 
 MAX_QUESTION_CHARS = 500
 STATUS_NEEDS_KEY = "needs_key"
+STATUS_DISABLED = "disabled"  # public demo: no Groq key, or the operator turned the model off
+STATUS_LIMITED = "limited"
+STATUS_BUSY = "busy"
 YEARS = (2016, 2017, 2018)  # Olist order coverage; the picker offers these
+REPO_URL = "https://github.com/MattMcGuane/governed-metrics-agent"
+PUBLIC_MODELS_PATH = REPO_ROOT / "config" / "models.public.yaml"
+PUBLIC_BANNER = (
+    "Public demo: read-only; free open model (gpt-oss-120b via Groq) for free-text questions; rate limited"
+)
+DISABLED_MESSAGE = (
+    "live model is disabled on this public demo. "
+    "Use a quick pick or the metric picker, which run without a model."
+)
+BUSY_MESSAGE = "model is busy, try again in a minute"
 
 # Which environment variable(s) hold the key for each provider. Only whether one
 # is set is ever checked. The value is never read into a variable, shown or logged.
@@ -41,6 +57,7 @@ KEY_ENV = {
     "openai": ("OPENAI_API_KEY",),
     "anthropic": ("ANTHROPIC_API_KEY",),
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "groq": ("GROQ_API_KEY",),
     "fake": (),
 }
 
@@ -54,11 +71,60 @@ class ModelStatus:
     key_env: str  # the variable to set when there is no key
 
 
-def model_status(models_config: Path | None = None) -> ModelStatus:
+class PublicDemoDisabled(Exception):
+    """Raised instead of calling a model when the server is in public mode."""
+
+
+class DisabledRouter:
+    """A router that cannot call a model, even if an API key is present."""
+
+    def complete(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        raise PublicDemoDisabled()
+
+
+_request_ip: contextvars.ContextVar[str] = contextvars.ContextVar("gma_request_ip", default="")
+
+
+class CappedRouter:
+    """Counts a model call against DemoCaps, then forwards. Deterministic
+    paths never call complete(), so they are never counted.
+
+    The client IP is stored in a contextvar so concurrent requests on the
+    threaded server cannot overwrite each other.
+    """
+
+    def __init__(self, inner: Any, caps: DemoCaps | None) -> None:
+        self.inner = inner
+        self.caps = caps
+
+    def complete(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        if self.caps is not None:
+            self.caps.check_and_hit(_request_ip.get())
+        return self.inner.complete(*args, **kwargs)
+
+
+def public_models_path(explicit: Path | None = None) -> Path | None:
+    """Role config for public mode: an explicit path, else $MODELS_CONFIG, else models.public.yaml."""
+    if explicit is not None:
+        return explicit
+    env = os.environ.get("MODELS_CONFIG")
+    return Path(env) if env else PUBLIC_MODELS_PATH
+
+
+def model_status(models_config: Path | None = None, *, public: bool = False) -> ModelStatus:
+    """Whether the configured router has a key set. The key *value* is never read into a label.
+
+    In public mode the default config is `config/models.public.yaml` (Groq). An
+    xAI or OpenAI key in the environment is ignored unless that provider is the
+    one named in the public config, so a leftover paid key cannot be spent by
+    accident.
+    """
+    path = public_models_path(models_config) if public else models_config
+    fallback_env = "GROQ_API_KEY" if public else "XAI_API_KEY"
     try:
-        spec = load_models_config(models_config).roles["router"]
+        spec = load_models_config(path).roles["router"]
     except Exception:  # noqa: BLE001 - a broken config must not stop the page loading
-        return ModelStatus(False, OFFLINE_LABEL, "XAI_API_KEY")
+        return ModelStatus(False, OFFLINE_LABEL, fallback_env)
     names = KEY_ENV.get(spec.provider, ())
     key_env = names[0] if names else "an API key"
     if names and not any(os.environ.get(n) for n in names):
@@ -108,16 +174,28 @@ class App:
         *,
         logger: CostLogger | None = None,
         models_config: Path | None = None,
+        public: bool = False,
+        caps: DemoCaps | None = None,
+        client_ip: str = "",
     ) -> None:
         self.catalog = catalog
-        self.models_config = models_config
+        self.models_config = public_models_path(models_config) if public else models_config
+        self.public = public
+        self.caps = caps
+        self.client_ip = client_ip  # default; ask(..., client_ip=) overrides per request
+        if public and not model_status(self.models_config, public=True).live:
+            # No Groq (or configured) key: stay on the deterministic path.
+            # A paid key for a *different* provider is not used.
+            router = DisabledRouter()
+            logger = None
         self.logger = logger
-        self.agent = Agent(catalog, db_path, router=router, logger=logger)
+        self.agent = Agent(catalog, db_path, router=CappedRouter(router, caps) if caps else router, logger=logger)
+        self.prefix_tokens = approx_tokens(self.agent.system_prompt)
 
     # ---- status -----------------------------------------------------------
 
     def status(self) -> dict[str, Any]:
-        ms = model_status(self.models_config)
+        ms = model_status(self.models_config, public=self.public)
         metrics = []
         for m in self.catalog.metrics.values():
             metrics.append(
@@ -136,12 +214,20 @@ class App:
             "catalog": {"source": Path(self.catalog.source).name, "is_example": self.catalog.is_example},
             "metrics": metrics,
             "years": list(YEARS),
+            "public": self.public,
+            "banner": PUBLIC_BANNER if self.public else None,
+            "repo": REPO_URL if self.public else None,
+            "prompt_tokens_approx": self.prefix_tokens,
         }
 
     # ---- ask --------------------------------------------------------------
 
-    def ask(self, payload: Any) -> dict[str, Any]:
-        """payload: {"question": str} (free text) or {"request": {...}} (structured)."""
+    def ask(self, payload: Any, *, client_ip: str = "") -> dict[str, Any]:
+        """payload: {"question": str} (free text) or {"request": {...}} (structured).
+
+        Structured requests never touch the model or the caps. Free-text that
+        matches a refusal or clarification also never counts.
+        """
         if not isinstance(payload, dict) or ("question" in payload) == ("request" in payload):
             return self._finish(self._error("Send either a question or a structured request."), "question")
         if "request" in payload:
@@ -151,10 +237,38 @@ class App:
         if not isinstance(question, str):
             return self._finish(self._error("The question must be text."), "question")
         question = question.strip()[:MAX_QUESTION_CHARS]
+        token = _request_ip.set(client_ip or self.client_ip)
         try:
             result = self.agent.ask(question)
+        except CapExceeded:
+            result = AskResult(
+                question=question,
+                status=STATUS_LIMITED,
+                refused=False,
+                answer=LIMIT_MESSAGE,
+                reason=LIMIT_MESSAGE,
+                catalog_is_example=self.catalog.is_example,
+            )
+        except ModelBusyError:
+            result = AskResult(
+                question=question,
+                status=STATUS_BUSY,
+                refused=False,
+                answer=BUSY_MESSAGE,
+                reason=BUSY_MESSAGE,
+                catalog_is_example=self.catalog.is_example,
+            )
+        except PublicDemoDisabled:
+            result = AskResult(
+                question=question,
+                status=STATUS_DISABLED,
+                refused=False,
+                answer=DISABLED_MESSAGE,
+                reason=DISABLED_MESSAGE,
+                catalog_is_example=self.catalog.is_example,
+            )
         except MissingAPIKeyError:
-            ms = model_status(self.models_config)
+            ms = model_status(self.models_config, public=self.public)
             result = AskResult(
                 question=question,
                 status=STATUS_NEEDS_KEY,
@@ -169,6 +283,8 @@ class App:
             )
         except Exception as exc:  # noqa: BLE001 - never show provider internals, only the error type
             result = self._error(f"The model call failed ({type(exc).__name__}). Nothing was run.", question)
+        finally:
+            _request_ip.reset(token)
         return self._finish(result, "question")
 
     def _error(self, message: str, question: str = "") -> AskResult:
@@ -311,6 +427,12 @@ class App:
             why = "structured request"
         elif result.status == STATUS_NEEDS_KEY:
             why = "no key set"
+        elif result.status == STATUS_DISABLED:
+            why = "live model is disabled on this public demo"
+        elif result.status == STATUS_LIMITED:
+            why = LIMIT_MESSAGE
+        elif result.status == STATUS_BUSY:
+            why = BUSY_MESSAGE
         elif result.status == "refused":
             why = "matched a refusal rule"
         elif result.status == "clarify":

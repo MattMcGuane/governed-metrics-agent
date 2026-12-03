@@ -94,3 +94,12 @@ code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; 
 .ids { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 2px 12px; }
 .drill button { margin-right: 6px; padding: 4px 10px; font-size: 13px; }
 @media (max-width: 640px) { header.top { flex-direction: column; } .status { text-align: left; } }
+
+.public-banner { background: #17375e; color: #fff; padding: 10px 32px; font-size: 13px; }
+.public-banner[hidden] { display: none; }
+.public-banner a { color: #d6e6ff; }
+.state-disabled .answer { background: #fff; border: 1px dashed #5b6676; border-left: 4px dashed #5b6676; }
+.badge-disabled { background: #e8ebf0; color: #1b2430; }
+
+.state-limited .answer, .state-busy .answer { background: #fff; border: 1px dashed #93370d; border-left: 4px solid #93370d; }
+.badge-limited, .badge-busy { background: #fffaeb; color: #93370d; }
