@@ -104,6 +104,33 @@
     return req;
   }
 
+  // Bind each choice to the question that produced it, even if the input changes.
+  function clarifiedPayload(question, option) {
+    const metric = option.metric;
+    const q = question.trim();
+    // Keep simple requests offline. Only use a structured shortcut when the
+    // entire question matches, so extra filters are never silently discarded.
+    const simple = q.match(/^(?:(?:how many|show(?: me)?|what (?:are|were)|give me)\s+)?(?:our |the )?(?:sales|revenue)(?: did we (?:make|have|get))?(?: (?:in |for |during )?(\d{4}))?(?: by (month|customer state|order status))?[?.!]*$/i)
+      || q.match(/^how much did we sell(?: (?:in |during |for )?(\d{4}))?[?.!]*$/i);
+    if (simple) {
+      const request = { metric };
+      const [, year, group] = simple;
+      if (year) request.time_range = YEAR_RANGE(year);
+      if (group && group.toLowerCase() === "month") {
+        request.time_range = { ...request.time_range, grain: "month" };
+      } else if (group) {
+        request.dimensions = [group.toLowerCase().replace(" ", "_")];
+      }
+      return { request };
+    }
+    // Let the normal router handle complex filters and comparisons with
+    // the original wording intact apart from the resolved metric name.
+    const term = /\b(?:sales|revenue)\b/i;
+    return { question: term.test(q)
+      ? q.replace(term, () => option.label)
+      : option.label + ": " + q };
+  }
+
   async function run(payload, afterRender) {
     const out = $("#result");
     out.setAttribute("aria-busy", "true");
@@ -111,6 +138,12 @@
       const body = await postJSON("/api/ask", payload);
       if (body.html) {
         out.innerHTML = body.html;  // server-escaped fragment
+        if (body.clarify) {
+          for (const button of out.querySelectorAll("button.option")) {
+            const option = body.clarify.options.find((o) => o.metric === button.dataset.metric);
+            if (option) button.addEventListener("click", () => run(clarifiedPayload(body.question, option)));
+          }
+        }
       } else {
         out.textContent = body.error || "Something went wrong.";
       }
@@ -186,11 +219,6 @@
     const d = ev.target;
     if (d.matches && d.matches("details.flag") && d.open) drill(d);
   }, true);
-
-  document.addEventListener("click", (ev) => {
-    const opt = ev.target.closest("button.option");
-    if (opt) run({ request: { metric: opt.dataset.metric } });
-  });
 
   $("#ask-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
