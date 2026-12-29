@@ -2,7 +2,7 @@
 
 A personal learning and interview-demo project: a **governed analytics agent** that should answer business questions only through defined metrics (and refuse or flag anything outside them), with token / cost / latency logging.
 
-**Status (2026-12-02): a working prototype, tested with fakes only.** A question goes to a router model that returns a *structured metric request* (never SQL); a deterministic compiler builds DuckDB SQL from the metrics catalog; the query runs read-only; deterministic data checks add flags to the answer. Matthew's sales ruling (`total`, `final`, `cancelled`, `open` sales; `returned_sales` defined but unsupported) and the five data checks are in `metrics/metrics.yaml`. **Nothing has been run against a live LLM** (no API key has been set on the build box); the real eval set is not written yet.
+**Live evaluation, December 29, 2026.** [See the results for all 30 business questions](evals/README.md) on the hosted demo using GPT-OSS-120B via Groq. The benchmark checks the requested metric, dates, filters, grouping and exact Olist results. It scores clarification and refusal separately and reports which questions reached the model.
 
 ## Architecture, front to back
 
@@ -20,7 +20,7 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 
 **The web view** (`python -m governed_metrics_agent.web`, same pipeline, steps 1 to 7): `web/server.py` is a standard-library HTTP server bound to 127.0.0.1. `web/app.py` hands each question to the same `Agent` (free text, or a structured request from a quick pick, the metric picker, or a clarification option) and turns the result into JSON. `web/render.py` turns that into the page fragment in a fixed order: the answer, the metric definition used, the SQL and parameters (collapsed), then the data flags last. `web/static/` is the page, its stylesheet, and a small script. It adds no SQL path: the flag drill-down calls the same `Agent.drilldown` as `ask --flags` (order ids capped at 1,000; the page lists 20 and offers "Show all" and "Copy all"). Refusals, clarifications, and unsupported metrics each get their own style and carry no flags.
 
-**Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../web/` (local web page), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (all mocked or synthetic; real-data counts run only if the Olist DuckDB exists), `docs/decision-log.md` (why).
+**Files:** `data/olist/` (committed parquet; CC BY-NC-SA 4.0), `metrics/` (the YAML), `src/governed_metrics_agent/{agent,prompt,ask}.py` (flow), `.../web/` (local web page), `.../metrics/` (loader, guard, compiler, runner, checks), `.../llm/` (providers), `.../costs/` (prices and logging), `evals/` (harness), `tests/` (offline checks including Olist reference and execution controls), `docs/decision-log.md` (why).
 
 ## What is in this repo
 
@@ -30,7 +30,7 @@ A personal learning and interview-demo project: a **governed analytics agent** t
 - `metrics/metrics.example.yaml` — the catalog schema with one EXAMPLE metric and EXAMPLE refusal rules; the CLI prefers `metrics/metrics.yaml` when present.
 - `src/governed_metrics_agent/metrics/` — strict catalog loader, SQL guard, deterministic compiler, read-only runner, data checks
 - `src/governed_metrics_agent/agent.py`, `prompt.py`, `ask.py` — the agent (router role from `config/models.yaml`), a cache-friendly prompt, and the CLI
-- `evals/` — harness skeleton and three EXAMPLE questions only
+- `evals/` — live benchmark, independent reference queries, recorded run and toy examples
 - `metrics/metrics.yaml` — Matthew's catalog: metrics, ambiguous terms, data checks (`metrics.example.yaml` stays as the labelled schema example)
 - `docs/` — decision log and one-page PRD skeletons
 
@@ -64,6 +64,12 @@ On this project box you can also use the existing venv:
 source /workspace/forge/venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
+```
+
+Replay the live results offline from the repository root. For a new run, see [benchmark instructions](evals/README.md).
+
+```bash
+python -m evals.business --replay evals/render-2026-12-29.jsonl
 ```
 
 You can also run the example harness against a **toy** (non-LLM) agent. That only proves the scoreboard prints; it is not an evaluation of a real agent:
@@ -252,6 +258,6 @@ pip install 'governed-metrics-agent[all]'
 
 The OpenAI Python SDK is already a core dependency because the default xAI provider uses the OpenAI-compatible client. Caching semantics are not identical across vendors (see `docs/decision-log.md`). Prices and the cheapest-model comparison were checked 2026-12-01; see `config/prices.yaml`.
 
-## What is deliberately not here
+## Remaining metric decisions
 
-The real metrics YAML (GMV, AOV, conversion, and the adjudicated GMV dispute), the real refusal rules, and the real 10–30 question eval set are left for hands-on work — they are the part worth learning by writing, not by reading a finished file.
+GMV, AOV and conversion are outside the approved catalog. The benchmark expects a refusal for average order value until the business defines it and the catalog supports it.

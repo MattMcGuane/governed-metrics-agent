@@ -1,6 +1,6 @@
-# PRD (one-pager) — skeleton
+# PRD (one-pager)
 
-**Status:** outline only. Fill this in during the learning sessions. Nothing here is a claim about a working product.
+**Status as of December 29, 2026.** The hosted prototype has a [30-question baseline](../evals/README.md). The benchmark covers the sales catalog and its boundaries.
 
 ## Problem
 
@@ -18,17 +18,17 @@ Personal learning and a live demo for a Capital One Shopping (agentic analytics)
 - Efficiency: every model call is logged (tokens, estimated $, billed $ if the API returns it, latency). The scoreboard reports **cost per correct answer**, not accuracy alone.
 - Trust: a person can open the metric file, the SQL, and the eval case and explain the number in one sitting.
 
-## Success metrics (to fill in)
+## Benchmark metrics
 
-- Accuracy by category (in_scope / ambiguous / out_of_scope) on a 25–30 question set — *not written yet*
-- Cost per correct answer, with and without prompt caching
+- Accuracy by category (in_scope / ambiguous / out_of_scope) on 30 questions, including separate rule and model scores
+- Estimated cost per correct response using observed cached tokens and an uncached price estimate
 - Latency (p50 / p95) for a typical question
 - Share of in-scope questions that never called a model (deterministic-first path)
 
 ## Out of scope for the 10–12 hour slice
 
 - A production warehouse or Snowflake
-- A hosted UI
+- A production service beyond the hosted demo
 - Server-side web/X search tools
 - MCP
 - Claiming ML engineering experience
@@ -36,5 +36,5 @@ Personal learning and a live demo for a Capital One Shopping (agentic analytics)
 ## Open questions
 
 - Exact GMV definition (canceled / unavailable / payments vs item price) — to be adjudicated
-- How hard we fail an "ambiguous" eval case
+- How reliably the follow-up retains the scope of the original question after clarification
 - Whether a multi-agent pipeline beats a single agent on cost per correct
